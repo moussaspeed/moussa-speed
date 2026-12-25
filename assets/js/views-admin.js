@@ -70,17 +70,17 @@
 
     return '<svg viewBox="0 0 ' + width + ' ' + height + '" width="100%" height="' + height + '" style="display:block">' +
       '<defs><linearGradient id="gArea" x1="0" y1="0" x2="0" y2="1">' +
-      '<stop offset="0%" stop-color="#E3AC55" stop-opacity=".28"/><stop offset="100%" stop-color="#E3AC55" stop-opacity="0"/></linearGradient></defs>' +
+      '<stop offset="0%" stop-color="#E1251B" stop-opacity=".28"/><stop offset="100%" stop-color="#E1251B" stop-opacity="0"/></linearGradient></defs>' +
       grid + '<path d="' + area + '" fill="url(#gArea)"/>' +
       '<path d="' + path(delivered) + '" fill="none" stroke="#3FBE7D" stroke-width="2" stroke-linejoin="round" stroke-dasharray="4 3" opacity=".85"/>' +
-      '<path d="' + path(created) + '" fill="none" stroke="#E3AC55" stroke-width="2.4" stroke-linejoin="round"/>' +
-      dots(created, '#E3AC55') + dots(delivered, '#3FBE7D') + xlab + '</svg>';
+      '<path d="' + path(created) + '" fill="none" stroke="#E1251B" stroke-width="2.4" stroke-linejoin="round"/>' +
+      dots(created, '#E1251B') + dots(delivered, '#3FBE7D') + xlab + '</svg>';
   }
 
   function donut(counts, total) {
     const colors = {
       review: '#93A1B0', ready: '#4C9AFF', transit: '#E9B44C',
-      delivered: '#3FBE7D', postponed: '#EE8A50', returned: '#E2574C'
+      delivered: '#3FBE7D', postponed: '#EE8A50', returned: '#A93A30'
     };
     const R = 52, C = 2 * Math.PI * R;
     let off = 0;
@@ -136,7 +136,7 @@
 
     const legend = S.STATUS_ORDER.map((k) => {
       const v = c[k] || 0;
-      const color = { review: '#93A1B0', ready: '#4C9AFF', transit: '#E9B44C', delivered: '#3FBE7D', postponed: '#EE8A50', returned: '#E2574C' }[k];
+      const color = { review: '#93A1B0', ready: '#4C9AFF', transit: '#E9B44C', delivered: '#3FBE7D', postponed: '#EE8A50', returned: '#A93A30' }[k];
       return '<div class="legend-row"><i style="background:' + color + '"></i><span class="nm">' + ST[k].label +
         '</span><span class="vl">' + U.nfmt(v) + '</span><span class="pc">' + (all.length ? Math.round((v / all.length) * 100) + '%' : '—') + '</span></div>';
     }).join('');
@@ -176,7 +176,7 @@
       '<div class="grid g-8-4" style="margin-bottom:14px">' +
         '<div class="card"><div class="card-head"><div><h3 class="card-title">حركة الشحنات</h3>' +
         '<div class="card-sub">عدد الشحنات الجديدة مقابل اللي تم تسليمها</div></div>' +
-        '<div class="spacer"></div><div class="chart-legend"><span><i style="background:#E3AC55"></i>شحنات جديدة</span>' +
+        '<div class="spacer"></div><div class="chart-legend"><span><i style="background:#E1251B"></i>شحنات جديدة</span>' +
         '<span><i style="background:#3FBE7D"></i>تم التسليم</span></div>' +
         '<div class="seg" id="chartSeg" style="margin-inline-start:12px"><button data-d="7">7 أيام</button>' +
         '<button data-d="14" class="on">14 يوم</button><button data-d="30">30 يوم</button></div></div>' +
