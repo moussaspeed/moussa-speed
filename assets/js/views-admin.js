@@ -138,7 +138,7 @@
       const v = c[k] || 0;
       const color = { review: '#93A1B0', ready: '#4C9AFF', transit: '#E9B44C', delivered: '#3FBE7D', postponed: '#EE8A50', returned: '#E2574C' }[k];
       return '<div class="legend-row"><i style="background:' + color + '"></i><span class="nm">' + ST[k].label +
-        '</span><span class="vl">' + U.nfmt(v) + '</span><span class="pc">' + Math.round((v / all.length) * 100) + '%</span></div>';
+        '</span><span class="vl">' + U.nfmt(v) + '</span><span class="pc">' + (all.length ? Math.round((v / all.length) * 100) + '%' : '—') + '</span></div>';
     }).join('');
 
     const latest = all.slice(0, 5).map((s) => {
