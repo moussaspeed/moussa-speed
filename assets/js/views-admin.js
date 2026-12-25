@@ -501,6 +501,9 @@
       '<div class="actions" style="margin-inline-start:auto">' +
       '<button class="btn" id="copyTrack">' + U.icon('copy') + 'نسخ الرقم</button>' +
       '<a class="btn" href="#/labels" id="printLabel">' + U.icon('printer') + 'طباعة البوليصة</a>' +
+      '<button class="btn" id="printPickup">' + U.icon('printer') + 'إيصال استلام</button>' +
+      '<button class="btn" id="printDelivery"' + (window.MS_RECEIPTS.canDeliver(s) ? '' : ' disabled title="بيتطبع لما الشحنة تكون في الطريق أو اتسلّمت"') +
+      '>' + U.icon('printer') + 'إيصال تسليم</button>' +
       '<button class="btn btn-primary" id="changeStatus">' + U.icon('check') + 'تغيير الحالة</button></div></div>' +
       '<div class="grid g-7-5"><div class="stack">' +
       '<div class="card"><div class="card-head"><h3 class="card-title">بيانات الشحنة</h3>' +
@@ -523,6 +526,8 @@
           navigator.clipboard.writeText(s.id).then(() => U.toast('تم نسخ رقم البوليصة ' + s.id));
         });
         root.querySelector('#printLabel').addEventListener('click', () => { U.ui.labelId = s.id; });
+        root.querySelector('#printPickup').addEventListener('click', () => window.MS_RECEIPTS.printPickup(s));
+        root.querySelector('#printDelivery').addEventListener('click', () => window.MS_RECEIPTS.printDelivery(s));
         const openStatus = () => {
           const body = '<div class="status-menu">' + S.STATUS_ORDER.map((k) =>
             '<button class="status-opt" data-st="' + k + '">' + pill(k) + '<span class="k">' +
