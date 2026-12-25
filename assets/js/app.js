@@ -107,12 +107,25 @@
     { id: 'labels', label: 'البوليصات والباركود', icon: 'barcode', href: '#/labels' },
     { group: 'الإدارة' },
     { id: 'couriers', label: 'المناديب', icon: 'users', href: '#/couriers' },
+    { id: 'merchants', label: 'التجار', icon: 'tag', href: '#/merchants' },
     { id: 'users', label: 'المستخدمون', icon: 'settings', href: '#/users' },
     { id: 'rates', label: 'أسعار الشحن', icon: 'tag', href: '#/rates' },
     { group: 'الفلوس' },
     { id: 'money', label: 'الفلوس والتحصيل', icon: 'money', href: '#/money' },
     { id: 'pickups', label: 'طلبات الاستلام', icon: 'truck', href: '#/pickups' },
     { id: 'audit', label: 'سجل الحركات', icon: 'list', href: '#/audit' }
+  ];
+
+  const EMPLOYEE_NAV = [
+    { group: 'الرئيسية' },
+    { id: 'dashboard', label: 'لوحة التحكم', icon: 'grid', href: '#/dashboard' },
+    { group: 'العمليات' },
+    { id: 'shipments', label: 'الشحنات', icon: 'box', href: '#/shipments', count: true },
+    { id: 'new', label: 'شحنة جديدة', icon: 'plus', href: '#/new' },
+    { id: 'labels', label: 'البوليصات والباركود', icon: 'barcode', href: '#/labels' },
+    { group: 'المكتب' },
+    { id: 'couriers', label: 'المناديب', icon: 'users', href: '#/couriers' },
+    { id: 'merchants', label: 'التجار', icon: 'tag', href: '#/merchants' }
   ];
 
   const MERCHANT_NAV = [
@@ -124,6 +137,18 @@
     { group: 'الحساب' },
     { id: 'statement', label: 'كشف حسابي', icon: 'money', href: '#/merchant/statement' }
   ];
+
+  function roleLabel(role) {
+    if (role === 'employee') {
+      const t = S.me() && S.me().jobTitle;
+      return t ? 'موظف — ' + t : 'موظف';
+    }
+    if (role === 'admin') {
+      const t = S.me() && S.me().jobTitle;
+      return t ? 'مدير الشركة — ' + t : 'مدير الشركة';
+    }
+    return role === 'courier' ? 'مندوب' : 'تاجر';
+  }
 
   function brandBlock(size) {
     return '<div class="brand-mark">' + icon('speed') + '</div>' +
@@ -151,7 +176,7 @@
       '<a class="btn btn-primary" href="#/courier">فتح بوابة المندوب</a></div>' : '') +
       '<div class="side-user"><div class="avatar">' + esc((me.name || '؟').slice(0, 1)) + '</div>' +
       '<div class="su-txt"><div class="user-name">' + esc(me.name) + '</div>' +
-      '<div class="user-role">' + (me.role === 'admin' ? 'مدير الشركة' : me.role === 'courier' ? 'مندوب' : 'تاجر') + '</div></div>' +
+      '<div class="user-role">' + roleLabel(me.role) + '</div></div>' +
       '<button class="icon-btn" id="logoutBtn" title="تسجيل الخروج">' + icon('logout') + '</button></div></aside>';
   }
 
@@ -264,6 +289,22 @@
       return;
     }
 
+    /* الموظف: شحنات ومناديب واستلام نقدية — من غير فلوس ولا مستخدمين */
+    if (role === 'employee') {
+      const allowed = ['dashboard', 'shipments', 'new', 'labels', 'couriers', 'merchants'];
+      if (allowed.indexOf(route) < 0) { location.hash = '#/dashboard'; return; }
+      let v;
+      if (route === 'shipments' && id) v = window.MS_ADMIN.shipmentDetail(id);
+      else if (route === 'shipments') v = window.MS_ADMIN.shipments();
+      else if (route === 'new') v = window.MS_ADMIN.newShipment();
+      else if (route === 'labels') v = window.MS_ADMIN.labels();
+      else if (route === 'couriers') v = window.MS_ADMIN.couriers();
+      else if (route === 'merchants') v = window.MS_ADMIN.merchants();
+      else v = window.MS_ADMIN.dashboard();
+      renderAdmin(v, v.crumb, EMPLOYEE_NAV);
+      return;
+    }
+
     /* الإدارة */
     if (route === 'courier') {
       app.innerHTML = window.MS_COURIER.render(id);
@@ -277,10 +318,12 @@
     else if (route === 'new') view = window.MS_ADMIN.newShipment();
     else if (route === 'labels') view = window.MS_ADMIN.labels();
     else if (route === 'couriers') view = window.MS_ADMIN.couriers();
+    else if (route === 'merchants') view = window.MS_ADMIN.merchants();
     else if (route === 'rates') view = window.MS_ADMIN.rates();
     else if (route === 'audit') view = window.MS_ADMIN.audit();
     else if (route === 'users') view = window.MS_USERS.users();
     else if (route === 'money') view = window.MS_MONEY.moneyScreen();
+    else if (route === 'handovers') view = window.MS_MONEY.handoversScreen();
     else if (route === 'pickups') view = window.MS_MONEY.pickupsAdmin();
     else if (route === 'statement' && id) view = window.MS_MONEY.statement(id, { admin: true });
     else view = window.MS_ADMIN.dashboard();
