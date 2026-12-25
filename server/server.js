@@ -204,7 +204,9 @@ function clientIp(req) {
 const MIGRATIONS = [
   'ALTER TABLE shipments ADD COLUMN settled_at TEXT',
   'ALTER TABLE shipments ADD COLUMN handover_id TEXT',
-  'ALTER TABLE users ADD COLUMN job_title_id TEXT'
+  'ALTER TABLE users ADD COLUMN job_title_id TEXT',
+  'ALTER TABLE users ADD COLUMN perms_override TEXT',
+  'ALTER TABLE job_titles ADD COLUMN perms TEXT'
 ];
 
 async function start() {
