@@ -1,0 +1,19 @@
+{
+  "name": "موسى سبيد — نظام إدارة الشحنات",
+  "short_name": "موسى سبيد",
+  "description": "نظام إدارة شحنات موسى سبيد — شحنات، مناديب، تجار، تحصيل.",
+  "lang": "ar",
+  "dir": "rtl",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#16181C",
+  "theme_color": "#E1251B",
+  "icons": [
+    { "src": "assets/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "assets/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "assets/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+    { "src": "assets/icons/icon.svg", "sizes": "any", "type": "image/svg+xml" }
+  ]
+}
