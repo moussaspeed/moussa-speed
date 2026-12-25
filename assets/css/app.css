@@ -660,3 +660,30 @@ table.tbl tfoot td{padding:10px 12px;font-weight:800;border-top:1px solid var(--
 .stmt-totals b{color:var(--text);font-variant-numeric:tabular-nums}
 .stmt-totals .net{margin-inline-start:auto;color:var(--gold)}
 .stmt-totals .net b{color:var(--gold)}
+
+/* ===== طباعة البوليصة: الورقة تطلع بوليصتها بس، بمقاس الملصق ===== */
+.print-area{display:none}
+@media print{
+  /* لما نطبع بوليصة، مفيش حاجة تانية بتطلع */
+  body.printing-label{background:#fff !important}
+  body.printing-label .page > *:not(.print-area){display:none !important}
+  body.printing-label .page{padding:0 !important}
+  body.printing-label .print-area{
+    display:block !important;background:#fff !important;color:#111 !important;
+    width:148mm;margin:0 auto;
+  }
+  body.printing-label .print-label{width:148mm;height:210mm;break-inside:avoid;page-break-inside:avoid;overflow:hidden}
+  body.printing-label .print-area.two-up .print-label{height:105mm}
+  body.printing-label .ship-label{
+    width:100% !important;border:1px solid #999 !important;background:#fff !important;color:#111 !important;
+    box-shadow:none !important;break-inside:avoid;
+  }
+  body.printing-label .ship-label *{color:#111 !important;border-color:#999 !important;background:transparent !important}
+  body.printing-label .sl-top{background:#f2f2f2 !important;border-bottom:1px solid #999 !important}
+  body.printing-label .sl-mark{background:#E1251B !important;color:#fff !important}
+  body.printing-label .sl-mark svg{color:#fff !important}
+  body.printing-label .sl-latin{color:#E1251B !important}
+  body.printing-label .sl-cod{background:#f2f2f2 !important}
+  body.printing-label .sl-barcode svg{color:#111 !important}
+  @page{size:A4 portrait;margin:8mm}
+}
