@@ -1,0 +1,18 @@
+# VPS option (paid, ~$4-6/month). Not needed for the free plan.
+[Unit]
+Description=Moussa Speed shipping system
+After=network.target
+
+[Service]
+Type=simple
+User=moussa
+WorkingDirectory=/opt/moussa-speed/server
+EnvironmentFile=/opt/moussa-speed/server/.env
+ExecStart=/usr/bin/node server.js
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

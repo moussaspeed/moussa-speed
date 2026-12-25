@@ -1,0 +1,27 @@
+# Render Blueprint — free web service, no credit card required.
+# The database is NOT created here: Render's free Postgres expires after 30 days.
+# Use Neon (free, no card) and paste its connection string into DATABASE_URL.
+services:
+  - type: web
+    name: moussa-speed
+    runtime: node
+    plan: free
+    region: frankfurt
+    rootDir: server
+    buildCommand: npm install --omit=dev
+    startCommand: node server.js
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: "22.13.0"
+      - key: COOKIE_SECURE
+        value: "1"
+      - key: PG_POOL_MAX
+        value: "3"
+      - key: DATABASE_URL
+        sync: false        # paste the Neon connection string in the dashboard
+      - key: ADMIN_PHONE
+        sync: false
+      - key: ADMIN_PIN
+        sync: false

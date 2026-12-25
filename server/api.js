@@ -1,0 +1,794 @@
+/* واجهة الـ API — كل التحقق والصلاحيات على السيرفر */
+'use strict';
+const A = require('./auth');
+const TZ = require('./tz');
+
+const STATUSES = ['review', 'ready', 'transit', 'delivered', 'postponed', 'returned'];
+const COURIER_STATUSES = ['transit', 'delivered', 'postponed', 'returned'];
+const LOCKED_FOR_COURIER = ['delivered', 'returned'];
+
+class HttpError extends Error {
+  constructor(status, code, message) { super(message); this.status = status; this.code = code; }
+}
+const bad = (m) => new HttpError(400, 'BAD_REQUEST', m);
+const forbidden = (m) => new HttpError(403, 'FORBIDDEN', m || 'مالكش صلاحية على العملية دي.');
+const notFound = (m) => new HttpError(404, 'NOT_FOUND', m || 'الشحنة غير موجودة.');
+const conflict = (code, m) => new HttpError(409, code, m);
+
+/* ---------- أدوات ---------- */
+function str(v, min, max, field) {
+  const s = String(v == null ? '' : v).trim();
+  if (s.length < min || s.length > max) throw bad('حقل غير صالح: ' + field);
+  return s;
+}
+function int(v, min, max, field) {
+  const n = Number(v);
+  if (!Number.isFinite(n) || n < min || n > max) throw bad('قيمة غير صالحة: ' + field);
+  return Math.round(n);
+}
+function num(v, min, max, field) {
+  const n = Number(v);
+  if (!Number.isFinite(n) || n < min || n > max) throw bad('قيمة غير صالحة: ' + field);
+  return n;
+}
+
+async function historyFor(repo, ids) {
+  const map = new Map();
+  if (!ids.length) return map;
+  const marks = ids.map(() => '?').join(',');
+  const rows = await repo.all('SELECT shipment_id, status, note, by_name, at FROM shipment_events WHERE shipment_id IN (' + marks + ') ORDER BY seq', ids);
+  rows.forEach((r) => {
+    if (!map.has(r.shipment_id)) map.set(r.shipment_id, []);
+    map.get(r.shipment_id).push({ status: r.status, at: r.at, by: r.by_name || 'النظام', note: r.note || '' });
+  });
+  return map;
+}
+
+function shipJson(r, hist) {
+  return {
+    id: r.id,
+    merchantId: r.merchant_id,
+    courierId: r.courier_id,
+    customerName: r.customer_name,
+    phone: r.phone,
+    governorate: r.governorate,
+    area: r.area || '',
+    address: r.address,
+    payment: r.payment,
+    cod: Number(r.cod),
+    fee: Number(r.fee),
+    weight: Number(r.weight),
+    pieces: Number(r.pieces),
+    item: r.item || '',
+    notes: r.notes || '',
+    status: r.status,
+    codCollected: !!Number(r.cod_collected),
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+    history: hist || []
+  };
+}
+
+async function listShipments(repo, where, params) {
+  const rows = await repo.all('SELECT * FROM shipments ' + (where ? 'WHERE ' + where : '') + ' ORDER BY created_at DESC', params || []);
+  const hist = await historyFor(repo, rows.map((r) => r.id));
+  return rows.map((r) => shipJson(r, hist.get(r.id) || []));
+}
+
+async function oneShipment(repo, id) {
+  const r = await repo.get('SELECT * FROM shipments WHERE id = ?', [id]);
+  if (!r) return null;
+  const hist = await historyFor(repo, [id]);
+  return shipJson(r, hist.get(id) || []);
+}
+
+/* ---------- نطاق الرؤية حسب الدور ---------- */
+function scopeWhere(user) {
+  if (user.role === 'admin') return { where: '', params: [] };
+  if (user.role === 'courier') {
+    if (!user.courier_id) throw forbidden();
+    return { where: 'courier_id = ?', params: [user.courier_id] };
+  }
+  if (user.role === 'merchant') {
+    if (!user.merchant_id) throw forbidden();
+    return { where: 'merchant_id = ?', params: [user.merchant_id] };
+  }
+  throw forbidden();
+}
+
+function canSee(user, ship) {
+  if (!user) return false;
+  if (user.role === 'admin') return true;
+  if (user.role === 'courier') return ship.courier_id === user.courier_id;
+  if (user.role === 'merchant') return ship.merchant_id === user.merchant_id;
+  return false;
+}
+
+function requireAdmin(user) {
+  if (!user || user.role !== 'admin') throw forbidden('العملية دي للإدارة بس.');
+}
+function requireUser(user) {
+  if (!user) throw new HttpError(401, 'UNAUTHENTICATED', 'لازم تسجّل الدخول الأول.');
+}
+
+/* ---------- bootstrap ---------- */
+async function bootstrap(ctx) {
+  const { repo, user } = ctx;
+  requireUser(user);
+  const sc = scopeWhere(user);
+  const shipments = await listShipments(repo, sc.where, sc.params);
+  const governorates = (await repo.all('SELECT name, fee FROM governorates ORDER BY sort')).map((g) => ({ name: g.name, fee: Number(g.fee) }));
+
+  let couriers = [];
+  if (user.role === 'admin') {
+    couriers = await repo.all('SELECT id, name, phone, zone FROM couriers WHERE active = 1 ORDER BY id');
+  } else if (user.role === 'courier') {
+    couriers = await repo.all('SELECT id, name, phone, zone FROM couriers WHERE id = ?', [user.courier_id]);
+  }
+
+  let merchants;
+  if (user.role === 'merchant') {
+    merchants = await repo.all('SELECT id, name, phone FROM merchants WHERE id = ?', [user.merchant_id]);
+  } else {
+    merchants = await repo.all('SELECT id, name, phone FROM merchants ORDER BY id');
+  }
+
+  return {
+    status: 200,
+    body: {
+      me: A.publicUser(user),
+      company: { name: 'موسى سبيد', latin: 'MOUSSA SPEED', phone: '01000000000' },
+      governorates, merchants, couriers, shipments,
+      serverTime: new Date().toISOString()
+    }
+  };
+}
+
+/* ---------- تغييرات جزئية للمزامنة ---------- */
+async function changes(ctx) {
+  const { repo, user } = ctx;
+  requireUser(user);
+  const since = String(ctx.query.since || '').trim() || '1970-01-01T00:00:00.000Z';
+  const sc = scopeWhere(user);
+  const where = (sc.where ? sc.where + ' AND ' : '') + 'updated_at > ?';
+  const shipments = await listShipments(repo, where, sc.params.concat([since]));
+  return { status: 200, body: { shipments, serverTime: new Date().toISOString() } };
+}
+
+async function getShipment(ctx) {
+  const { repo, user, params } = ctx;
+  requireUser(user);
+  const row = await repo.get('SELECT * FROM shipments WHERE id = ?', [params.id]);
+  if (!row) throw notFound();
+  if (!canSee(user, row)) throw forbidden('الشحنة دي مش معاك.');
+  return { status: 200, body: { shipment: await oneShipment(repo, params.id) } };
+}
+
+/* ---------- إنشاء شحنة (إدارة فقط) ---------- */
+async function createShipment(ctx) {
+  const { repo, user, body, ip } = ctx;
+  requireAdmin(user);
+  const b = body || {};
+  const merchant = await repo.get('SELECT id FROM merchants WHERE id = ?', [String(b.merchantId || '')]);
+  if (!merchant) throw bad('تاجر غير معروف');
+  const gov = await repo.get('SELECT name, fee FROM governorates WHERE name = ?', [String(b.governorate || '')]);
+  if (!gov) throw bad('محافظة غير معروفة');
+  const phone = String(b.phone || '').trim();
+  if (!/^01[0-9]{9}$/.test(phone)) throw bad('رقم الموبايل لازم يبدأ بـ 01 ويكون ١١ رقم');
+  const payment = b.payment === 'prepaid' ? 'prepaid' : 'cod';
+  const courierId = b.courierId ? String(b.courierId) : null;
+  if (courierId && !(await repo.get('SELECT id FROM couriers WHERE id = ?', [courierId]))) throw bad('مندوب غير معروف');
+
+  const rec = {
+    customerName: str(b.customerName, 2, 80, 'اسم العميل'),
+    phone,
+    governorate: gov.name,
+    area: str(b.area || '', 0, 60, 'المنطقة'),
+    address: str(b.address, 5, 200, 'العنوان'),
+    payment,
+    cod: payment === 'prepaid' ? 0 : int(b.cod || 0, 0, 1000000, 'المبلغ'),
+    fee: b.fee == null || b.fee === '' ? Number(gov.fee) : int(b.fee, 0, 9999, 'سعر الشحن'),
+    weight: num(b.weight == null || b.weight === '' ? 1 : b.weight, 0.1, 200, 'الوزن'),
+    pieces: int(b.pieces || 1, 1, 200, 'القطع'),
+    item: str(b.item || '', 0, 120, 'المحتوى'),
+    notes: str(b.notes || '', 0, 300, 'الملاحظات')
+  };
+
+  const id = await repo.tx(async (t) => {
+    const row = await t.get("SELECT COALESCE(MAX(CAST(substr(id, 4) AS INTEGER)), 104000) AS m FROM shipments WHERE id LIKE 'MS-%'");
+    const newId = 'MS-' + (Number(row.m) + 1);
+    const now = new Date().toISOString();
+    await t.run(`INSERT INTO shipments (id, merchant_id, courier_id, customer_name, phone, governorate, area, address, payment, cod, fee, weight, pieces, item, notes, status, cod_collected, created_at, updated_at, created_by)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'review',0,?,?,?)`,
+      [newId, merchant.id, courierId, rec.customerName, rec.phone, rec.governorate, rec.area, rec.address,
+        rec.payment, rec.cod, rec.fee, rec.weight, rec.pieces, rec.item, rec.notes, now, now, user.id]);
+    await t.run('INSERT INTO shipment_events (shipment_id, status, note, by_user_id, by_name, at) VALUES (?,?,?,?,?,?)',
+      [newId, 'review', 'تم إنشاء الشحنة', user.id, user.name, now]);
+    await A.logAudit(t, {
+      user_id: user.id, user_name: user.name, role: user.role, action: 'shipment_create',
+      entity: 'shipment', entity_id: newId, to_value: 'review', ip,
+      detail: { merchantId: merchant.id, payment: rec.payment, cod: rec.cod, fee: rec.fee, courierId }
+    });
+    return newId;
+  });
+
+  return { status: 201, body: { shipment: await oneShipment(repo, id) } };
+}
+
+/* ---------- تغيير الحالة ---------- */
+function statusNote(status, payment) {
+  const def = {
+    review: 'أُعيدت الشحنة للمراجعة',
+    ready: 'جاهزة للاستلام من المندوب',
+    transit: 'الشحنة في الطريق إلى العميل',
+    delivered: payment === 'prepaid' ? 'تم التسليم — مدفوع مقدم' : 'تم التسليم وتحصيل المبلغ',
+    postponed: 'العميل طلب التأجيل',
+    returned: 'الشحنة مرتجعة للمخزن'
+  };
+  return def[status] || '';
+}
+
+async function applyStatus(t, user, row, status, note, ip) {
+  const now = new Date().toISOString();
+  const from = row.status;
+  let collectedNow = false;
+  if (status === 'delivered' && row.payment === 'cod' && !Number(row.cod_collected)) collectedNow = true;
+  await t.run('UPDATE shipments SET status = ?, updated_at = ?, cod_collected = ? WHERE id = ?',
+    [status, now, collectedNow ? 1 : Number(row.cod_collected), row.id]);
+  await t.run('INSERT INTO shipment_events (shipment_id, status, note, by_user_id, by_name, at) VALUES (?,?,?,?,?,?)',
+    [row.id, status, note || statusNote(status, row.payment), user.id, user.name, now]);
+  await A.logAudit(t, {
+    user_id: user.id, user_name: user.name, role: user.role, action: 'status_change',
+    entity: 'shipment', entity_id: row.id, from_value: from, to_value: status, ip,
+    detail: { note: note || statusNote(status, row.payment), autoCollect: collectedNow }
+  });
+  return collectedNow;
+}
+
+async function setStatus(ctx) {
+  const { repo, user, params, body, ip } = ctx;
+  requireUser(user);
+  const status = String((body || {}).status || '');
+  if (!STATUSES.includes(status)) throw bad('حالة غير معروفة');
+  const row = await repo.get('SELECT * FROM shipments WHERE id = ?', [params.id]);
+  if (!row) throw notFound();
+  if (!canSee(user, row)) throw forbidden('مش مسموح تغيّر حالة شحنة مش معاك.');
+
+  if (user.role === 'courier') {
+    if (!COURIER_STATUSES.includes(status)) throw forbidden('المندوب ميقدرش يحدد الحالة دي.');
+    if (LOCKED_FOR_COURIER.includes(row.status)) throw conflict('LOCKED', 'الشحنة دي مقفولة بعد التسليم أو المرتجع.');
+  }
+  if (user.role === 'merchant') throw forbidden('التاجر ميقدرش يغيّر حالة الشحنة.');
+
+  const note = body && body.note ? str(body.note, 0, 200, 'ملاحظة') : '';
+  await repo.tx(async (t) => applyStatus(t, user, row, status, note, ip));
+  return { status: 200, body: { shipment: await oneShipment(repo, row.id) } };
+}
+
+/* ---------- تحصيل المبلغ ---------- */
+async function collect(ctx) {
+  const { repo, user, params, ip } = ctx;
+  requireUser(user);
+  const row = await repo.get('SELECT * FROM shipments WHERE id = ?', [params.id]);
+  if (!row) throw notFound();
+  if (!canSee(user, row)) throw forbidden('مش مسموح تحصّل شحنة مش معاك.');
+  if (row.payment === 'prepaid') throw conflict('PREPAID', 'الشحنة مدفوعة مقدمًا — مفيش مبلغ للتحصيل.');
+  if (Number(row.cod_collected)) throw conflict('ALREADY_COLLECTED', 'المبلغ ده متحصّل قبل كده.');
+  if (Number(row.cod) <= 0) throw conflict('NOTHING_TO_COLLECT', 'مفيش مبلغ على الشحنة دي.');
+
+  await repo.tx(async (t) => {
+    const now = new Date().toISOString();
+    await t.run('UPDATE shipments SET cod_collected = 1, updated_at = ? WHERE id = ?', [now, row.id]);
+    await t.run('INSERT INTO shipment_events (shipment_id, status, note, by_user_id, by_name, at) VALUES (?,?,?,?,?,?)',
+      [row.id, row.status, 'تم تحصيل المبلغ نقدًا', user.id, user.name, now]);
+    await A.logAudit(t, {
+      user_id: user.id, user_name: user.name, role: user.role, action: 'collect',
+      entity: 'shipment', entity_id: row.id, from_value: '0', to_value: String(row.cod), ip,
+      detail: { amount: Number(row.cod) }
+    });
+  });
+  return { status: 200, body: { shipment: await oneShipment(repo, row.id) } };
+}
+
+/* ---------- تعيين مندوب (إدارة) ---------- */
+async function assignCourier(ctx) {
+  const { repo, user, params, body, ip } = ctx;
+  requireAdmin(user);
+  const row = await repo.get('SELECT * FROM shipments WHERE id = ?', [params.id]);
+  if (!row) throw notFound();
+  const courierId = (body || {}).courierId ? String(body.courierId) : null;
+  const c = courierId ? await repo.get('SELECT id, name FROM couriers WHERE id = ?', [courierId]) : null;
+  if (courierId && !c) throw bad('مندوب غير معروف');
+  const now = new Date().toISOString();
+  await repo.tx(async (t) => {
+    await t.run('UPDATE shipments SET courier_id = ?, updated_at = ? WHERE id = ?', [courierId, now, row.id]);
+    await t.run('INSERT INTO shipment_events (shipment_id, status, note, by_user_id, by_name, at) VALUES (?,?,?,?,?,?)',
+      [row.id, row.status, c ? 'تم تعيين المندوب: ' + c.name : 'تم إلغاء تعيين المندوب', user.id, user.name, now]);
+    await A.logAudit(t, {
+      user_id: user.id, user_name: user.name, role: user.role, action: 'courier_assign',
+      entity: 'shipment', entity_id: row.id, from_value: row.courier_id, to_value: courierId, ip
+    });
+  });
+  return { status: 200, body: { shipment: await oneShipment(repo, row.id) } };
+}
+
+/* ---------- تغيير حالة جماعي (إدارة) ---------- */
+async function bulkStatus(ctx) {
+  const { repo, user, body, ip } = ctx;
+  requireAdmin(user);
+  const ids = Array.isArray((body || {}).ids) ? body.ids.map(String) : [];
+  if (!ids.length || ids.length > 200) throw bad('اختار من ١ لـ ٢٠٠ شحنة');
+  const status = String((body || {}).status || '');
+  if (!STATUSES.includes(status)) throw bad('حالة غير معروفة');
+  const updated = await repo.tx(async (t) => {
+    const done = [];
+    for (const id of ids) {
+      const row = await t.get('SELECT * FROM shipments WHERE id = ?', [id]);
+      if (!row) continue;
+      await applyStatus(t, user, row, status, '', ip);
+      done.push(id);
+    }
+    return done;
+  });
+  const shipments = updated.length
+    ? await listShipments(repo, 'id IN (' + updated.map(() => '?').join(',') + ')', updated)
+    : [];
+  return { status: 200, body: { updated: updated.length, ids: updated, shipments } };
+}
+
+/* ---------- تعديل سعر محافظة (إدارة) ---------- */
+async function setRate(ctx) {
+  const { repo, user, params, body, ip } = ctx;
+  requireAdmin(user);
+  const name = params.name;
+  const row = await repo.get('SELECT name, fee FROM governorates WHERE name = ?', [name]);
+  if (!row) throw notFound('المحافظة غير موجودة');
+  const fee = int((body || {}).fee, 0, 9999, 'السعر');
+  await repo.run('UPDATE governorates SET fee = ? WHERE name = ?', [fee, name]);
+  await A.logAudit(repo, {
+    user_id: user.id, user_name: user.name, role: user.role, action: 'rate_change',
+    entity: 'governorate', entity_id: name, from_value: row.fee, to_value: fee, ip
+  });
+  return { status: 200, body: { governorate: { name, fee } } };
+}
+
+/* ---------- سجل الحركات (إدارة) ---------- */
+async function auditList(ctx) {
+  const { repo, user, query } = ctx;
+  requireAdmin(user);
+  const limit = Math.min(Number(query.limit || 100), 500);
+  const action = query.action ? String(query.action) : null;
+  const rows = action
+    ? await repo.all('SELECT * FROM audit_log WHERE action = ? ORDER BY seq DESC LIMIT ' + limit, [action])
+    : await repo.all('SELECT * FROM audit_log ORDER BY seq DESC LIMIT ' + limit);
+  return {
+    status: 200,
+    body: {
+      entries: rows.map((r) => ({
+        seq: Number(r.seq), at: r.at, userId: r.user_id, userName: r.user_name, role: r.role,
+        action: r.action, entity: r.entity, entityId: r.entity_id,
+        from: r.from_value, to: r.to_value, ip: r.ip, detail: r.detail ? JSON.parse(r.detail) : null
+      }))
+    }
+  };
+}
+
+
+/* ======================================================================
+   المرحلة التانية: بوابة التاجر، كشوف الحساب، دفتر التحصيل
+   ====================================================================== */
+
+function requireMerchant(user) {
+  if (!user || user.role !== 'merchant') throw forbidden('الصفحة دي للتجار بس.');
+  if (!user.merchant_id) throw forbidden();
+}
+function requireCourier(user) {
+  if (!user || user.role !== 'courier') throw forbidden('الصفحة دي للمناديب بس.');
+  if (!user.courier_id) throw forbidden();
+}
+
+const newId = (prefix) => prefix + '-' + Date.now().toString(36).toUpperCase() + Math.random().toString(36).slice(2, 6).toUpperCase();
+
+/* ---------- أسعار التاجر ---------- */
+async function ratesFor(repo, merchantId) {
+  const base = await repo.all('SELECT name, fee FROM governorates ORDER BY sort');
+  const own = await repo.all('SELECT governorate, fee FROM merchant_rates WHERE merchant_id = ?', [merchantId]);
+  const map = new Map(own.map((r) => [r.governorate, Number(r.fee)]));
+  return base.map((g) => ({
+    name: g.name,
+    fee: map.has(g.name) ? map.get(g.name) : Number(g.fee),
+    custom: map.has(g.name)
+  }));
+}
+
+async function merchantRatesEndpoint(ctx) {
+  requireMerchant(ctx.user);
+  const rates = await ratesFor(ctx.repo, ctx.user.merchant_id);
+  const m = await ctx.repo.get('SELECT id, name, phone FROM merchants WHERE id = ?', [ctx.user.merchant_id]);
+  return { status: 200, body: { merchant: m, rates } };
+}
+
+/* ---------- إنشاء شحنة من التاجر ---------- */
+async function merchantCreateShipment(ctx) {
+  const { repo, user, body, ip } = ctx;
+  requireMerchant(user);
+  const b = body || {};
+  const rates = await ratesFor(repo, user.merchant_id);
+  const gov = rates.find((g) => g.name === String(b.governorate || ''));
+  if (!gov) throw bad('محافظة غير معروفة');
+  const phone = String(b.phone || '').trim();
+  if (!/^01[0-9]{9}$/.test(phone)) throw bad('رقم الموبايل لازم يبدأ بـ 01 ويكون ١١ رقم');
+  const payment = b.payment === 'prepaid' ? 'prepaid' : 'cod';
+  const rec = {
+    customerName: str(b.customerName, 2, 80, 'اسم العميل'),
+    phone,
+    governorate: gov.name,
+    area: str(b.area || '', 0, 60, 'المنطقة'),
+    address: str(b.address, 5, 200, 'العنوان'),
+    payment,
+    cod: payment === 'prepaid' ? 0 : int(b.cod || 0, 0, 1000000, 'المبلغ'),
+    fee: gov.fee,                              // السعر من جدول التاجر — السيرفر هو اللي بيحدده
+    weight: num(b.weight == null || b.weight === '' ? 1 : b.weight, 0.1, 200, 'الوزن'),
+    pieces: int(b.pieces || 1, 1, 200, 'القطع'),
+    item: str(b.item || '', 0, 120, 'المحتوى'),
+    notes: str(b.notes || '', 0, 300, 'الملاحظات')
+  };
+
+  const id = await repo.tx(async (t) => {
+    const row = await t.get("SELECT COALESCE(MAX(CAST(substr(id, 4) AS INTEGER)), 104000) AS m FROM shipments WHERE id LIKE 'MS-%'");
+    const newShipId = 'MS-' + (Number(row.m) + 1);
+    const now = new Date().toISOString();
+    await t.run(`INSERT INTO shipments (id, merchant_id, courier_id, customer_name, phone, governorate, area, address, payment, cod, fee, weight, pieces, item, notes, status, cod_collected, created_at, updated_at, created_by)
+      VALUES (?,?,NULL,?,?,?,?,?,?,?,?,?,?,?,?,'review',0,?,?,?)`,
+      [newShipId, user.merchant_id, rec.customerName, rec.phone, rec.governorate, rec.area, rec.address,
+        rec.payment, rec.cod, rec.fee, rec.weight, rec.pieces, rec.item, rec.notes, now, now, user.id]);
+    await t.run('INSERT INTO shipment_events (shipment_id, status, note, by_user_id, by_name, at) VALUES (?,?,?,?,?,?)',
+      [newShipId, 'review', 'طلب تاجر — قيد المراجعة', user.id, user.name, now]);
+    await A.logAudit(t, {
+      user_id: user.id, user_name: user.name, role: user.role, action: 'shipment_create',
+      entity: 'shipment', entity_id: newShipId, to_value: 'review', ip,
+      detail: { source: 'merchant', merchantId: user.merchant_id, fee: rec.fee, cod: rec.cod }
+    });
+    return newShipId;
+  });
+
+  return { status: 201, body: { shipment: await oneShipment(repo, id) } };
+}
+
+/* ---------- طلبات الاستلام ---------- */
+async function createPickup(ctx) {
+  const { repo, user, body, ip } = ctx;
+  requireMerchant(user);
+  const b = body || {};
+  const rates = await ratesFor(repo, user.merchant_id);
+  const gov = rates.find((g) => g.name === String(b.governorate || ''));
+  if (!gov) throw bad('محافظة غير معروفة');
+  const id = newId('PK');
+  const now = new Date().toISOString();
+  const rec = {
+    contact_name: str(b.contactName || user.name, 2, 60, 'اسم المسؤول'),
+    phone: String(b.phone || '').trim(),
+    governorate: gov.name,
+    area: str(b.area || '', 0, 60, 'المنطقة'),
+    address: str(b.address, 5, 200, 'العنوان'),
+    pieces: int(b.pieces || 1, 1, 500, 'عدد الشحنات'),
+    notes: str(b.notes || '', 0, 300, 'ملاحظات'),
+    preferred_date: str(b.preferredDate || '', 0, 30, 'اليوم المطلوب')
+  };
+  if (!/^01[0-9]{9}$/.test(rec.phone)) throw bad('رقم الموبايل لازم يبدأ بـ 01 ويكون ١١ رقم');
+  await repo.run(`INSERT INTO pickups (id, merchant_id, contact_name, phone, governorate, area, address, pieces, notes, preferred_date, status, created_at, created_by)
+    VALUES (?,?,?,?,?,?,?,?,?,?,'requested',?,?)`,
+    [id, user.merchant_id, rec.contact_name, rec.phone, rec.governorate, rec.area, rec.address,
+      rec.pieces, rec.notes, rec.preferred_date, now, user.id]);
+  await A.logAudit(repo, {
+    user_id: user.id, user_name: user.name, role: user.role, action: 'pickup_request',
+    entity: 'pickup', entity_id: id, ip, detail: { merchantId: user.merchant_id, pieces: rec.pieces }
+  });
+  return { status: 201, body: { pickup: await pickupJson(repo, id) } };
+}
+
+async function pickupJson(repo, id) {
+  const r = await repo.get('SELECT * FROM pickups WHERE id = ?', [id]);
+  if (!r) return null;
+  return {
+    id: r.id, merchantId: r.merchant_id, contactName: r.contact_name, phone: r.phone,
+    governorate: r.governorate, area: r.area, address: r.address, pieces: Number(r.pieces),
+    notes: r.notes, preferredDate: r.preferred_date, status: r.status,
+    createdAt: r.created_at, handledAt: r.handled_at
+  };
+}
+
+async function listPickups(ctx) {
+  const { repo, user } = ctx;
+  requireUser(user);
+  let rows;
+  if (user.role === 'merchant') {
+    rows = await repo.all('SELECT * FROM pickups WHERE merchant_id = ? ORDER BY created_at DESC LIMIT 100', [user.merchant_id]);
+  } else if (user.role === 'admin') {
+    rows = await repo.all('SELECT * FROM pickups ORDER BY created_at DESC LIMIT 200');
+  } else {
+    throw forbidden();
+  }
+  const ids = rows.map((r) => r.merchant_id);
+  const names = new Map();
+  if (ids.length) {
+    const ms = await repo.all('SELECT id, name FROM merchants WHERE id IN (' + ids.map(() => '?').join(',') + ')', ids);
+    ms.forEach((m) => names.set(m.id, m.name));
+  }
+  return {
+    status: 200,
+    body: {
+      pickups: rows.map((r) => Object.assign({
+        id: r.id, merchantId: r.merchant_id, merchantName: names.get(r.merchant_id) || r.merchant_id,
+        contactName: r.contact_name, phone: r.phone, governorate: r.governorate, area: r.area,
+        address: r.address, pieces: Number(r.pieces), notes: r.notes, preferredDate: r.preferred_date,
+        status: r.status, createdAt: r.created_at, handledAt: r.handled_at
+      }))
+    }
+  };
+}
+
+async function updatePickup(ctx) {
+  const { repo, user, params, body, ip } = ctx;
+  requireAdmin(user);
+  const status = String((body || {}).status || '');
+  if (!['requested', 'scheduled', 'done', 'cancelled'].includes(status)) throw bad('حالة غير معروفة');
+  const row = await repo.get('SELECT * FROM pickups WHERE id = ?', [params.id]);
+  if (!row) throw notFound('طلب الاستلام غير موجود');
+  const now = new Date().toISOString();
+  await repo.run('UPDATE pickups SET status = ?, handled_at = ?, handled_by = ? WHERE id = ?', [status, now, user.id, params.id]);
+  await A.logAudit(repo, {
+    user_id: user.id, user_name: user.name, role: user.role, action: 'pickup_status',
+    entity: 'pickup', entity_id: params.id, from_value: row.status, to_value: status, ip
+  });
+  return { status: 200, body: { pickup: await pickupJson(repo, params.id) } };
+}
+
+/* ---------- كشف الحساب ---------- */
+function periodBounds(query) {
+  const today = TZ.todayInTz();
+  const fromQ = String(query.from || '').trim();
+  const toQ = String(query.to || '').trim();
+  const from = TZ.validDate(fromQ) ? fromQ : today.slice(0, 8) + '01';
+  const to = TZ.validDate(toQ) ? toQ : today;
+  return {
+    from, to,
+    fromIso: TZ.dayStartIso(from),
+    toIso: TZ.dayEndIso(to)
+  };
+}
+
+async function statementData(repo, merchantId, query) {
+  const merchant = await repo.get('SELECT id, name, phone FROM merchants WHERE id = ?', [merchantId]);
+  if (!merchant) throw notFound('التاجر غير موجود');
+  const { from, to, fromIso, toIso } = periodBounds(query);
+  const rows = await repo.all(
+    'SELECT * FROM shipments WHERE merchant_id = ? AND created_at >= ? AND created_at <= ? ORDER BY created_at',
+    [merchantId, fromIso, toIso]);
+  const all = await repo.all('SELECT cod, fee, cod_collected, status FROM shipments WHERE merchant_id = ?', [merchantId]);
+
+  const sum = (list, fn) => list.reduce((a, s) => a + fn(s), 0);
+  const totals = {
+    count: rows.length,
+    fees: sum(rows, (s) => Number(s.fee)),
+    collected: sum(rows, (s) => (Number(s.cod_collected) ? Number(s.cod) : 0)),
+    pending: sum(rows, (s) => (!Number(s.cod_collected) && s.status !== 'returned' ? Number(s.cod) : 0)),
+    returned: rows.filter((s) => s.status === 'returned').length,
+    delivered: rows.filter((s) => s.status === 'delivered').length
+  };
+  totals.net = totals.collected - totals.fees;
+  const allTime = {
+    fees: sum(all, (s) => Number(s.fee)),
+    collected: sum(all, (s) => (Number(s.cod_collected) ? Number(s.cod) : 0))
+  };
+  allTime.net = allTime.collected - allTime.fees;
+
+  return {
+    merchant,
+    from, to,
+    rows: rows.map((r) => ({
+      id: r.id, createdAt: r.created_at, customerName: r.customer_name, governorate: r.governorate,
+      status: r.status, fee: Number(r.fee), cod: Number(r.cod), codCollected: !!Number(r.cod_collected)
+    })),
+    totals, allTime
+  };
+}
+
+async function statement(ctx) {
+  const { repo, user, query } = ctx;
+  requireUser(user);
+  let merchantId;
+  if (user.role === 'merchant') merchantId = user.merchant_id;
+  else if (user.role === 'admin') {
+    merchantId = String(query.merchantId || '');
+    if (!merchantId) throw bad('حدد التاجر');
+  } else throw forbidden('كشف الحساب للتجار والإدارة بس.');
+  return { status: 200, body: await statementData(repo, merchantId, query) };
+}
+
+/* ---------- دفتر التحصيل ---------- */
+async function courierHeld(repo, courierId) {
+  const row = await repo.get(
+    'SELECT COALESCE(SUM(cod), 0) AS amount, COUNT(*) AS cnt FROM shipments WHERE courier_id = ? AND cod_collected = 1 AND settled_at IS NULL',
+    [courierId]);
+  return { amount: Number(row.amount), count: Number(row.cnt) };
+}
+
+async function courierCash(ctx) {
+  const { repo, user } = ctx;
+  requireUser(user);
+  if (user.role === 'merchant') throw forbidden('الصفحة دي للمناديب والإدارة بس.');
+  const courierId = user.role === 'admin' ? String(ctx.query.courierId || '') : user.courier_id;
+  if (!courierId) throw bad('حدد المندوب');
+  if (user.role === 'courier' && courierId !== user.courier_id) throw forbidden();
+  if (user.role === 'merchant') throw forbidden();
+
+  const held = await courierHeld(repo, courierId);
+  const rows = await repo.all(
+    'SELECT id, customer_name, cod, governorate, status, updated_at FROM shipments WHERE courier_id = ? AND cod_collected = 1 AND settled_at IS NULL ORDER BY updated_at DESC',
+    [courierId]);
+  const hist = await repo.all('SELECT * FROM handovers WHERE courier_id = ? ORDER BY reported_at DESC LIMIT 30', [courierId]);
+  return {
+    status: 200,
+    body: {
+      courierId,
+      held,
+      shipments: rows.map((r) => ({
+        id: r.id, customerName: r.customer_name, cod: Number(r.cod),
+        governorate: r.governorate, status: r.status, at: r.updated_at
+      })),
+      handovers: hist.map(handoverJson)
+    }
+  };
+}
+
+function handoverJson(r) {
+  return {
+    id: r.id, courierId: r.courier_id, amount: Number(r.amount), shipmentsCount: Number(r.shipments_count),
+    status: r.status, reportedAt: r.reported_at, reportedByName: r.reported_by_name || null,
+    confirmedAt: r.confirmed_at, confirmedByName: r.confirmed_by_name || null, note: r.note || ''
+  };
+}
+
+/* تسليم المبلغ: المندوب بيسجّل، والإدارة بتأكّد */
+async function createHandover(ctx) {
+  const { repo, user, body, ip } = ctx;
+  requireUser(user);
+  let courierId;
+  let status;
+  if (user.role === 'courier') { courierId = user.courier_id; status = 'reported'; }
+  else if (user.role === 'admin') { courierId = String((body || {}).courierId || ''); status = 'confirmed'; }
+  else throw forbidden();
+
+  const c = await repo.get('SELECT id, name FROM couriers WHERE id = ?', [courierId]);
+  if (!c) throw bad('مندوب غير معروف');
+  const held = await courierHeld(repo, courierId);
+  if (!held.count) throw conflict('NOTHING_HELD', 'مفيش مبالغ مستحقة على المندوب ده.');
+
+  const id = newId('HO');
+  const now = new Date().toISOString();
+  const note = str((body || {}).note || '', 0, 200, 'ملاحظة');
+
+  await repo.tx(async (t) => {
+    await t.run(`INSERT INTO handovers (id, courier_id, amount, shipments_count, status, reported_at, reported_by, reported_by_name, confirmed_at, confirmed_by, confirmed_by_name, note)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+      [id, courierId, held.amount, held.count, status, now, user.id, user.name,
+        status === 'confirmed' ? now : null, status === 'confirmed' ? user.id : null,
+        status === 'confirmed' ? user.name : null, note]);
+    if (status === 'confirmed') {
+      await t.run('UPDATE shipments SET settled_at = ?, handover_id = ? WHERE courier_id = ? AND cod_collected = 1 AND settled_at IS NULL',
+        [now, id, courierId]);
+    }
+    await A.logAudit(t, {
+      user_id: user.id, user_name: user.name, role: user.role,
+      action: status === 'confirmed' ? 'handover_confirmed' : 'handover_reported',
+      entity: 'handover', entity_id: id, to_value: String(held.amount), ip,
+      detail: { courierId, amount: held.amount, shipments: held.count, note }
+    });
+  });
+
+  const row = await repo.get('SELECT * FROM handovers WHERE id = ?', [id]);
+  return { status: 201, body: { handover: handoverJson(row), held: await courierHeld(repo, courierId) } };
+}
+
+async function confirmHandover(ctx) {
+  const { repo, user, params, ip } = ctx;
+  requireAdmin(user);
+  const row = await repo.get('SELECT * FROM handovers WHERE id = ?', [params.id]);
+  if (!row) throw notFound('التسليم غير موجود');
+  if (row.status === 'confirmed') throw conflict('ALREADY_CONFIRMED', 'التسليم ده متأكد قبل كده.');
+  const now = new Date().toISOString();
+  await repo.tx(async (t) => {
+    await t.run('UPDATE handovers SET status = ?, confirmed_at = ?, confirmed_by = ?, confirmed_by_name = ? WHERE id = ?',
+      ['confirmed', now, user.id, user.name, params.id]);
+    await t.run('UPDATE shipments SET settled_at = ?, handover_id = ? WHERE courier_id = ? AND cod_collected = 1 AND settled_at IS NULL',
+      [now, params.id, row.courier_id]);
+    await A.logAudit(t, {
+      user_id: user.id, user_name: user.name, role: user.role, action: 'handover_confirmed',
+      entity: 'handover', entity_id: params.id, from_value: 'reported', to_value: 'confirmed', ip,
+      detail: { courierId: row.courier_id, amount: Number(row.amount) }
+    });
+  });
+  const fresh = await repo.get('SELECT * FROM handovers WHERE id = ?', [params.id]);
+  return { status: 200, body: { handover: handoverJson(fresh), held: await courierHeld(repo, row.courier_id) } };
+}
+
+/* ---------- شاشة الفلوس للإدارة ---------- */
+async function moneySummary(ctx) {
+  const { repo, user } = ctx;
+  requireAdmin(user);
+  const dayQ = String(ctx.query.date || '').trim();
+  const day = TZ.validDate(dayQ) ? dayQ : TZ.todayInTz();
+  const dayStart = TZ.dayStartIso(day);
+  const dayEnd = TZ.dayEndIso(day);
+
+  const couriers = await repo.all('SELECT id, name, phone, zone FROM couriers WHERE active = 1 ORDER BY id');
+  const courierRows = [];
+  for (const c of couriers) {
+    const held = await courierHeld(repo, c.id);
+    const rep = await repo.get("SELECT COALESCE(SUM(amount),0) AS a, COUNT(*) AS n FROM handovers WHERE courier_id = ? AND status = 'reported'", [c.id]);
+    courierRows.push({
+      id: c.id, name: c.name, phone: c.phone, zone: c.zone,
+      held: held.amount, heldCount: held.count,
+      reported: Number(rep.a), reportedCount: Number(rep.n)
+    });
+  }
+
+  const merchants = await repo.all('SELECT id, name, phone FROM merchants ORDER BY id');
+  const merchantRows = [];
+  for (const m of merchants) {
+    const r = await repo.get(`SELECT
+        COUNT(*) AS n,
+        COALESCE(SUM(fee),0) AS fees,
+        COALESCE(SUM(CASE WHEN cod_collected = 1 THEN cod ELSE 0 END),0) AS collected,
+        COALESCE(SUM(CASE WHEN cod_collected = 0 AND status <> 'returned' THEN cod ELSE 0 END),0) AS pending
+      FROM shipments WHERE merchant_id = ?`, [m.id]);
+    merchantRows.push({
+      id: m.id, name: m.name, phone: m.phone,
+      shipments: Number(r.n), fees: Number(r.fees), collected: Number(r.collected),
+      pending: Number(r.pending), net: Number(r.collected) - Number(r.fees)
+    });
+  }
+
+  const createdToday = await repo.get('SELECT COALESCE(SUM(fee),0) AS f, COUNT(*) AS n FROM shipments WHERE created_at >= ? AND created_at <= ?', [dayStart, dayEnd]);
+  const returnedToday = await repo.get("SELECT COALESCE(SUM(fee),0) AS f, COUNT(*) AS n FROM shipments WHERE status = 'returned' AND updated_at >= ? AND updated_at <= ?", [dayStart, dayEnd]);
+  const collectedToday = await repo.get('SELECT COALESCE(SUM(cod),0) AS c, COUNT(*) AS n FROM shipments WHERE cod_collected = 1 AND updated_at >= ? AND updated_at <= ?', [dayStart, dayEnd]);
+
+  const today = {
+    date: day,
+    created: Number(createdToday.n),
+    fees: Number(createdToday.f),
+    returnedCount: Number(returnedToday.n),
+    returnedFees: Number(returnedToday.f),
+    collected: Number(collectedToday.c),
+    collectedCount: Number(collectedToday.n),
+    net: Number(createdToday.f) - Number(returnedToday.f)
+  };
+
+  const totals = {
+    held: courierRows.reduce((a, c) => a + c.held, 0),
+    reported: courierRows.reduce((a, c) => a + c.reported, 0),
+    merchantDues: merchantRows.reduce((a, m) => a + Math.max(0, m.net), 0),
+    merchantOwes: merchantRows.reduce((a, m) => a + Math.max(0, -m.net), 0)
+  };
+
+  const handovers = await repo.all(`SELECT h.*, c.name AS courier_name FROM handovers h
+    LEFT JOIN couriers c ON c.id = h.courier_id ORDER BY h.reported_at DESC LIMIT 40`);
+
+  return {
+    status: 200,
+    body: {
+      today, couriers: courierRows, merchants: merchantRows, totals,
+      handovers: handovers.map((h) => Object.assign(handoverJson(h), { courierName: h.courier_name }))
+    }
+  };
+}
+
+module.exports = {
+  HttpError, STATUSES,
+  bootstrap, changes, getShipment, createShipment, setStatus, collect,
+  assignCourier, bulkStatus, setRate, auditList, requireUser,
+  // المرحلة التانية
+  merchantRatesEndpoint, merchantCreateShipment, createPickup, listPickups, updatePickup,
+  statement, courierCash, createHandover, confirmHandover, moneySummary
+};

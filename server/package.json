@@ -1,0 +1,19 @@
+{
+  "name": "moussa-speed-server",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Moussa Speed shipping system — Node HTTP server, SQLite locally or Postgres when hosted",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node test/api-contract.test.js && node test/repo-contract.test.js",
+    "test:e2e": "node test/e2e.js",
+    "db:reset": "node -e \"const fs=require('node:fs');['','-wal','-shm'].forEach(s=>{try{fs.rmSync('./data/moussa.db'+s,{force:true})}catch(e){}});console.log('db removed')\""
+  },
+  "engines": {
+    "node": ">=22.13"
+  },
+  "dependencies": {
+    "pg": "^8.11.5"
+  }
+}

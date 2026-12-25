@@ -1,0 +1,237 @@
+/* المخزن: حالة التطبيق من السيرفر (بدل localStorage) */
+(function () {
+  'use strict';
+
+  const STATUS = {
+    review:    { label: 'قيد المراجعة', short: 'مراجعة' },
+    ready:     { label: 'جاهز للاستلام', short: 'جاهز' },
+    transit:   { label: 'في الطريق', short: 'في الطريق' },
+    delivered: { label: 'تم التسليم', short: 'مسلّمة' },
+    postponed: { label: 'تأجيل', short: 'مؤجلة' },
+    returned:  { label: 'مرتجع', short: 'مرتجعة' }
+  };
+  const STATUS_ORDER = ['review', 'ready', 'transit', 'delivered', 'postponed', 'returned'];
+
+  let db = null;
+  let lastSync = null;
+
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  /* شريط بسيط بيظهر لو السيرفر بيفوق (cold start على الخطط المجانية) */
+  let bannerEl = null;
+  function banner(show, msg) {
+    if (!document.body) return;
+    if (!bannerEl) {
+      bannerEl = document.createElement('div');
+      bannerEl.className = 'net-banner';
+      document.body.appendChild(bannerEl);
+    }
+    bannerEl.textContent = msg || '';
+    bannerEl.classList.toggle('on', !!show);
+  }
+
+  async function api(path, opts) {
+    const o = Object.assign({ credentials: 'same-origin', headers: {} }, opts || {});
+    if (o.body !== undefined) {
+      o.headers['Content-Type'] = 'application/json';
+      o.body = JSON.stringify(o.body);
+    }
+    const isGet = !o.method || o.method === 'GET';
+    const tries = isGet ? 5 : 1;
+    let lastErr = null;
+
+    for (let i = 0; i < tries; i++) {
+      let res = null;
+      try {
+        res = await fetch(path, o);
+      } catch (e) {
+        lastErr = new Error('مفيش اتصال بالسيرفر');
+        lastErr.code = 'OFFLINE';
+        if (isGet && i < tries - 1) {
+          banner(true, i < 2 ? 'بنتصل بالسيرفر…' : 'السيرفر بيفوق، استنى لحظة…');
+          await sleep(1200 + i * 1200);
+          continue;
+        }
+        banner(false);
+        throw lastErr;
+      }
+
+      /* 502/503/504 = السيرفر لسه صاحي أو بيرستر */
+      if ((res.status === 502 || res.status === 503 || res.status === 504) && isGet && i < tries - 1) {
+        banner(true, 'السيرفر بيفوق، استنى لحظة…');
+        await sleep(1200 + i * 1200);
+        continue;
+      }
+      banner(false);
+
+      let data = null;
+      try { data = await res.json(); } catch (e) { data = null; }
+      if (!res.ok) {
+        const err = new Error((data && data.message) || 'حصل خطأ');
+        err.status = res.status;
+        err.code = (data && data.error) || 'ERROR';
+        throw err;
+      }
+      return data;
+    }
+    banner(false);
+    throw lastErr || new Error('تعذّر الاتصال بالسيرفر');
+  }
+
+  function applyShipment(s) {
+    if (!db) return;
+    const i = db.shipments.findIndex((x) => x.id === s.id);
+    if (i >= 0) db.shipments[i] = s;
+    else db.shipments.unshift(s);
+  }
+
+  async function boot() {
+    try {
+      const r = await api('/api/bootstrap');
+      db = r;
+      lastSync = r.serverTime;
+      return r;
+    } catch (e) {
+      if (e.status === 401) { db = null; lastSync = null; return null; }
+      throw e;
+    }
+  }
+
+  async function login(identifier, pin) {
+    await api('/api/auth/login', { method: 'POST', body: { identifier, pin } });
+    return boot();
+  }
+
+  async function logout() {
+    try { await api('/api/auth/logout', { method: 'POST', body: {} }); } catch (e) { /* تجاهل */ }
+    db = null;
+    lastSync = null;
+  }
+
+  /* سحب التغييرات اللي حصلت من أجهزة تانية */
+  async function pollChanges() {
+    if (!db || !lastSync) return false;
+    const r = await api('/api/changes?since=' + encodeURIComponent(lastSync));
+    lastSync = r.serverTime;
+    let changed = false;
+    (r.shipments || []).forEach((s) => {
+      const old = db.shipments.find((x) => x.id === s.id);
+      if (!old || old.updatedAt !== s.updatedAt || old.status !== s.status || old.codCollected !== s.codCollected) {
+        applyShipment(s);
+        changed = true;
+      }
+    });
+    return changed;
+  }
+
+  const get = () => db;
+  const me = () => (db ? db.me : null);
+  const isAdmin = () => !!db && db.me.role === 'admin';
+  const merchantById = (id) => (db ? db.merchants.find((m) => m.id === id) || null : null);
+  const courierById = (id) => (db ? db.couriers.find((c) => c.id === id) || null : null);
+  const govFee = (name) => {
+    const g = db ? db.governorates.find((x) => x.name === name) : null;
+    return g ? g.fee : 0;
+  };
+
+  /* ---------- عمليات بتتسجل على السيرفر ---------- */
+  async function addShipment(data) {
+    const r = await api('/api/shipments', { method: 'POST', body: data });
+    applyShipment(r.shipment);
+    return r.shipment;
+  }
+
+  async function setStatus(id, status, note) {
+    const r = await api('/api/shipments/' + encodeURIComponent(id) + '/status', {
+      method: 'PATCH', body: { status, note: note || '' }
+    });
+    applyShipment(r.shipment);
+    return r.shipment;
+  }
+
+  async function collect(id) {
+    const r = await api('/api/shipments/' + encodeURIComponent(id) + '/collect', { method: 'POST', body: {} });
+    applyShipment(r.shipment);
+    return r.shipment;
+  }
+
+  async function assignCourier(id, courierId) {
+    const r = await api('/api/shipments/' + encodeURIComponent(id) + '/courier', {
+      method: 'PATCH', body: { courierId: courierId || null }
+    });
+    applyShipment(r.shipment);
+    return r.shipment;
+  }
+
+  async function bulkStatus(ids, status) {
+    const r = await api('/api/shipments/bulk-status', { method: 'POST', body: { ids: ids, status } });
+    (r.shipments || []).forEach(applyShipment);
+    return r.updated;
+  }
+
+  async function setGovFee(name, fee) {
+    const r = await api('/api/rates/' + encodeURIComponent(name), { method: 'PATCH', body: { fee: Number(fee) || 0 } });
+    const g = db.governorates.find((x) => x.name === r.governorate.name);
+    if (g) g.fee = r.governorate.fee;
+    return r.governorate;
+  }
+
+  async function audit(limit) {
+    const r = await api('/api/audit?limit=' + (limit || 100));
+    return r.entries || [];
+  }
+
+  /* ---------- المرحلة التانية: التاجر والفلوس ---------- */
+  async function merchantRates() {
+    return api('/api/merchant/rates');
+  }
+  async function merchantCreateShipment(data) {
+    const r = await api('/api/merchant/shipments', { method: 'POST', body: data });
+    applyShipment(r.shipment);
+    return r.shipment;
+  }
+  async function pickups() {
+    const r = await api('/api/pickups');
+    return r.pickups || [];
+  }
+  async function createPickup(data) {
+    const r = await api('/api/merchant/pickups', { method: 'POST', body: data });
+    return r.pickup;
+  }
+  async function setPickupStatus(id, status) {
+    const r = await api('/api/pickups/' + encodeURIComponent(id), { method: 'PATCH', body: { status } });
+    return r.pickup;
+  }
+  async function statement(params) {
+    const p = params || {};
+    const qs = [];
+    if (p.merchantId) qs.push('merchantId=' + encodeURIComponent(p.merchantId));
+    if (p.from) qs.push('from=' + encodeURIComponent(p.from));
+    if (p.to) qs.push('to=' + encodeURIComponent(p.to));
+    return api('/api/merchant/statement' + (qs.length ? '?' + qs.join('&') : ''));
+  }
+  async function moneySummary(date) {
+    return api('/api/money/summary' + (date ? '?date=' + encodeURIComponent(date) : ''));
+  }
+  async function courierCash() {
+    return api('/api/courier/cash');
+  }
+  async function reportHandover(note) {
+    return api('/api/courier/handover', { method: 'POST', body: { note: note || '' } });
+  }
+  async function createHandover(courierId, note) {
+    return api('/api/handovers', { method: 'POST', body: { courierId, note: note || '' } });
+  }
+  async function confirmHandover(id) {
+    return api('/api/handovers/' + encodeURIComponent(id) + '/confirm', { method: 'POST', body: {} });
+  }
+
+  window.MS_STORE = {
+    STATUS, STATUS_ORDER,
+    boot, login, logout, pollChanges,
+    get, me, isAdmin, merchantById, courierById, govFee,
+    addShipment, setStatus, collect, assignCourier, bulkStatus, setGovFee, audit,
+    merchantRates, merchantCreateShipment, pickups, createPickup, setPickupStatus,
+    statement, moneySummary, courierCash, reportHandover, createHandover, confirmHandover
+  };
+})();
