@@ -87,6 +87,10 @@ const ROUTES = [
   ['PATCH', /^\/api\/shipments\/([A-Za-z0-9\-_]+)\/courier$/, API.assignCourier],
   ['PATCH', /^\/api\/rates\/(.+)$/, API.setRate, ['name']],
   ['GET', /^\/api\/audit$/, API.auditList],
+  ['GET', /^\/api\/job-titles$/, API.listJobTitles],
+  ['POST', /^\/api\/job-titles$/, API.createJobTitle],
+  ['PATCH', /^\/api\/job-titles\/([A-Za-z0-9\-_]+)$/, API.updateJobTitle],
+  ['DELETE', /^\/api\/job-titles\/([A-Za-z0-9\-_]+)$/, API.deleteJobTitle],
   ['GET', /^\/api\/users$/, API.listUsers],
   ['POST', /^\/api\/users$/, API.createUser],
   ['PATCH', /^\/api\/users\/([A-Za-z0-9\-_]+)$/, API.updateUser],
@@ -103,6 +107,7 @@ const ROUTES = [
   ['GET', /^\/api\/courier\/cash$/, API.courierCash],
   ['POST', /^\/api\/courier\/handover$/, API.createHandover],
   ['GET', /^\/api\/money\/summary$/, API.moneySummary],
+  ['GET', /^\/api\/handovers$/, API.listHandovers],
   ['POST', /^\/api\/handovers$/, API.createHandover],
   ['POST', /^\/api\/handovers\/([A-Za-z0-9\-_]+)\/confirm$/, API.confirmHandover],
   ['GET', /^\/api\/pickups$/, API.listPickups],
@@ -198,7 +203,8 @@ function clientIp(req) {
 
 const MIGRATIONS = [
   'ALTER TABLE shipments ADD COLUMN settled_at TEXT',
-  'ALTER TABLE shipments ADD COLUMN handover_id TEXT'
+  'ALTER TABLE shipments ADD COLUMN handover_id TEXT',
+  'ALTER TABLE users ADD COLUMN job_title_id TEXT'
 ];
 
 async function start() {
@@ -209,6 +215,11 @@ async function start() {
     await seedIfEmpty(repo, log);
   } catch (e) {
     log('SEED ERROR', e.message);
+  }
+  try {
+    await API.ensureDefaults(repo);
+  } catch (e) {
+    log('DEFAULTS ERROR', e.message);
   }
   server.listen(PORT, HOST, () => log('موسى سبيد server on http://' + HOST + ':' + PORT + '  db=' + repo.kind));
 }
