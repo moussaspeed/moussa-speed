@@ -21,12 +21,7 @@
       '<div class="auth-err" id="lgErr"></div>' +
       '<button class="btn btn-primary auth-btn" type="submit" id="lgBtn">دخول</button>' +
       '</form>' +
-      '<details class="auth-demo"><summary>حسابات للتجربة</summary>' +
-      '<div class="demo-row"><b>الإدارة</b><span>01000000000 · 1234</span></div>' +
-      '<div class="demo-row"><b>مندوب (محمود سيد)</b><span>01012340001 · 1111</span></div>' +
-      '<div class="demo-row"><b>تاجر (متجر الياسمين)</b><span>m1 · 9001</span></div>' +
-      '<div class="demo-note">غيّر الأرقام دي قبل التشغيل الحقيقي.</div>' +
-      '</details>' +
+
       '</div></div>';
   }
 
