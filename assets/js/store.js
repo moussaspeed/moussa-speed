@@ -236,6 +236,25 @@
   async function updateUser(id, data) {
     return api('/api/users/' + encodeURIComponent(id), { method: 'PATCH', body: data });
   }
+  async function jobTitles() {
+    const r = await api('/api/job-titles');
+    return r.titles || [];
+  }
+  async function createJobTitle(name) {
+    const r = await api('/api/job-titles', { method: 'POST', body: { name } });
+    return r.title;
+  }
+  async function updateJobTitle(id, name) {
+    const r = await api('/api/job-titles/' + encodeURIComponent(id), { method: 'PATCH', body: { name } });
+    return r.title;
+  }
+  async function deleteJobTitle(id) {
+    return api('/api/job-titles/' + encodeURIComponent(id), { method: 'DELETE', body: {} });
+  }
+  async function handovers() {
+    const r = await api('/api/handovers');
+    return r.handovers || [];
+  }
   async function setUserPin(id, pin) {
     return api('/api/users/' + encodeURIComponent(id) + '/pin', { method: 'POST', body: { pin } });
   }
@@ -247,6 +266,7 @@
     addShipment, setStatus, collect, assignCourier, bulkStatus, setGovFee, audit,
     merchantRates, merchantCreateShipment, pickups, createPickup, setPickupStatus,
     statement, moneySummary, courierCash, reportHandover, createHandover, confirmHandover,
-    users, createUser, updateUser, setUserPin
+    users, createUser, updateUser, setUserPin, handovers,
+    jobTitles, createJobTitle, updateJobTitle, deleteJobTitle
   };
 })();
