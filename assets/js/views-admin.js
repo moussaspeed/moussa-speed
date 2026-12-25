@@ -130,7 +130,7 @@
       { cls: '', ic: 'clock', label: 'قيد المراجعة', value: U.nfmt(c.review), foot: '<span>محتاجة تأكيد قبل التسليم للمندوب</span>' },
       { cls: '', ic: 'check', label: 'تم التسليم اليوم', value: U.nfmt(delToday.length), foot: delta(delToday.length, delYest.length) },
       { cls: '', ic: 'money', label: 'تحصيل اليوم', value: U.money(cashToday), foot: delta(cashToday, cashYest) }
-    ].map((k) => '<div class="card kpi ' + k.cls + '"><div class="kpi-top"><span class="kpi-ic">' + U.icon(k.ic) +
+    ].filter((k) => !(S.me().role === 'employee' && k.label === 'تحصيل اليوم')).map((k) => '<div class="card kpi ' + k.cls + '"><div class="kpi-top"><span class="kpi-ic">' + U.icon(k.ic) +
       '</span>' + k.label + '</div><div class="kpi-value">' + k.value + '</div>' +
       '<div class="kpi-foot">' + k.foot + '</div></div>').join('');
 
@@ -967,5 +967,46 @@
     };
   }
 
-  window.MS_ADMIN = { dashboard, shipments, shipmentDetail, newShipment, labels, couriers, rates, audit, labelHtml, pill };
+
+  /* ---------- التجار (متابعة شحنات العملاء والتجار، من غير فلوس) ---------- */
+  function merchants() {
+    const db = S.get();
+    const rows = db.merchants.map((m) => {
+      const list = db.shipments.filter((s) => s.merchantId === m.id);
+      const c = {};
+      S.STATUS_ORDER.forEach((k) => { c[k] = list.filter((s) => s.status === k).length; });
+      const open = c.review + c.ready + c.transit + c.postponed;
+      return '<tr><td><div class="person"><div class="avatar" style="width:30px;height:30px;border-radius:9px;font-size:11px">' +
+        U.esc((m.name || '؟').slice(0, 2)) + '</div><div><div class="nm" style="font-size:12.5px">' + U.esc(m.name) +
+        '</div><div class="sb">' + U.esc(m.id) + '</div></div></div></td>' +
+        '<td class="td-muted" dir="ltr" style="text-align:end">' + U.esc(m.phone || '—') + '</td>' +
+        '<td class="num">' + list.length + '</td>' +
+        '<td class="num" style="font-weight:700">' + open + '</td>' +
+        '<td class="num">' + c.delivered + '</td>' +
+        '<td class="num">' + (c.postponed + c.returned) + '</td>' +
+        '<td class="ta-end"><button class="btn btn-sm" data-m="' + U.esc(m.id) + '">شحنات التاجر</button></td></tr>';
+    }).join('');
+
+    const html = '<div class="page-head"><div><h1 class="page-title">التجار</h1>' +
+      '<div class="page-sub">متابعة شحنات كل تاجر وحالتها — اضغط على أي تاجر عشان تشوف شحناته</div></div></div>' +
+      '<div class="card"><div class="card-head"><h3 class="card-title">قائمة التجار</h3><span class="spacer"></span>' +
+      '<span class="pill plain">' + db.merchants.length + ' تاجر</span></div>' +
+      '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>التاجر</th><th style="text-align:end">التليفون</th>' +
+      '<th>شحنات</th><th>شغّالة</th><th>اتسلّمت</th><th>مؤجلة/مرتجعة</th><th></th></tr></thead>' +
+      '<tbody>' + (rows || '<tr><td colspan="7" class="td-muted">مفيش تجار</td></tr>') + '</tbody></table></div></div>';
+
+    return {
+      nav: 'merchants', crumb: 'التجار', html,
+      bind(root) {
+        root.querySelectorAll('[data-m]').forEach((b) => b.addEventListener('click', () => {
+          U.ui.filters = { merchant: b.dataset.m };
+          U.ui.page = 1;
+          location.hash = '#/shipments';
+          U.render();
+        }));
+      }
+    };
+  }
+
+  window.MS_ADMIN = { dashboard, shipments, shipmentDetail, newShipment, labels, couriers, merchants, rates, audit, labelHtml, pill };
 })();
