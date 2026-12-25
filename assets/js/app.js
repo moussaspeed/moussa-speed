@@ -102,31 +102,48 @@
     { group: 'الرئيسية' },
     { id: 'dashboard', label: 'لوحة التحكم', icon: 'grid', href: '#/dashboard' },
     { group: 'العمليات' },
-    { id: 'shipments', label: 'الشحنات', icon: 'box', href: '#/shipments', count: true },
-    { id: 'new', label: 'شحنة جديدة', icon: 'plus', href: '#/new' },
-    { id: 'labels', label: 'البوليصات والباركود', icon: 'barcode', href: '#/labels' },
+    { id: 'shipments', label: 'الشحنات', icon: 'box', href: '#/shipments', count: true, perm: 'shipments.view' },
+    { id: 'new', label: 'شحنة جديدة', icon: 'plus', href: '#/new', perm: 'shipments.create' },
+    { id: 'labels', label: 'البوليصات والباركود', icon: 'barcode', href: '#/labels', perm: 'shipments.view' },
     { group: 'الإدارة' },
-    { id: 'couriers', label: 'المناديب', icon: 'users', href: '#/couriers' },
-    { id: 'merchants', label: 'التجار', icon: 'tag', href: '#/merchants' },
-    { id: 'users', label: 'المستخدمون', icon: 'settings', href: '#/users' },
-    { id: 'rates', label: 'أسعار الشحن', icon: 'tag', href: '#/rates' },
+    { id: 'couriers', label: 'المناديب', icon: 'users', href: '#/couriers', perm: 'couriers.view' },
+    { id: 'merchants', label: 'التجار', icon: 'tag', href: '#/merchants', perm: 'merchants.view' },
+    { id: 'users', label: 'المستخدمون', icon: 'settings', href: '#/users', perm: 'users.manage' },
+    { id: 'rates', label: 'أسعار الشحن', icon: 'tag', href: '#/rates', perm: 'rates.manage' },
     { group: 'الفلوس' },
-    { id: 'money', label: 'الفلوس والتحصيل', icon: 'money', href: '#/money' },
-    { id: 'pickups', label: 'طلبات الاستلام', icon: 'truck', href: '#/pickups' },
-    { id: 'audit', label: 'سجل الحركات', icon: 'list', href: '#/audit' }
+    { id: 'money', label: 'الفلوس والتحصيل', icon: 'money', href: '#/money', perm: 'money.view' },
+    { id: 'pickups', label: 'طلبات الاستلام', icon: 'truck', href: '#/pickups', perm: 'pickups.manage' },
+    { id: 'audit', label: 'سجل الحركات', icon: 'list', href: '#/audit', perm: 'audit.view' }
   ];
 
-  const EMPLOYEE_NAV = [
-    { group: 'الرئيسية' },
-    { id: 'dashboard', label: 'لوحة التحكم', icon: 'grid', href: '#/dashboard' },
-    { group: 'العمليات' },
-    { id: 'shipments', label: 'الشحنات', icon: 'box', href: '#/shipments', count: true },
-    { id: 'new', label: 'شحنة جديدة', icon: 'plus', href: '#/new' },
-    { id: 'labels', label: 'البوليصات والباركود', icon: 'barcode', href: '#/labels' },
-    { group: 'المكتب' },
-    { id: 'couriers', label: 'المناديب', icon: 'users', href: '#/couriers' },
-    { id: 'merchants', label: 'التجار', icon: 'tag', href: '#/merchants' }
-  ];
+  /* الشاشات اللي كل صلاحية بتفتحها */
+  const ROUTE_PERM = {
+    shipments: 'shipments.view', new: 'shipments.create', labels: 'shipments.view',
+    couriers: 'couriers.view', merchants: 'merchants.view', users: 'users.manage',
+    rates: 'rates.manage', money: 'money.view', pickups: 'pickups.manage', audit: 'audit.view'
+  };
+
+  function permsOfMe() {
+    const me = S.me() || {};
+    return me.perms || [];
+  }
+  function canDo(key) {
+    const me = S.me() || {};
+    if (me.role === 'admin') return true;
+    return permsOfMe().indexOf(key) >= 0;
+  }
+  function navFor(role) {
+    if (role === 'admin') return NAV;
+    const items = [];
+    let pendingGroup = null;
+    NAV.forEach((n) => {
+      if (n.group) { pendingGroup = n; return; }
+      if (n.perm && !canDo(n.perm)) return;
+      if (pendingGroup) { items.push(pendingGroup); pendingGroup = null; }
+      items.push(n);
+    });
+    return items;
+  }
 
   const MERCHANT_NAV = [
     { group: 'بوابة التاجر' },
@@ -289,10 +306,11 @@
       return;
     }
 
-    /* الموظف: شحنات ومناديب واستلام نقدية — من غير فلوس ولا مستخدمين */
+    /* الموظف: الشاشات اللي صلاحيات وظيفته بتفتحها بس */
     if (role === 'employee') {
-      const allowed = ['dashboard', 'shipments', 'new', 'labels', 'couriers', 'merchants'];
-      if (allowed.indexOf(route) < 0) { location.hash = '#/dashboard'; return; }
+      const need = ROUTE_PERM[route];
+      if (need && !canDo(need)) { location.hash = '#/dashboard'; return; }
+      if (route === 'courier' || route === 'statement' || route === 'merchant') { location.hash = '#/dashboard'; return; }
       let v;
       if (route === 'shipments' && id) v = window.MS_ADMIN.shipmentDetail(id);
       else if (route === 'shipments') v = window.MS_ADMIN.shipments();
@@ -300,8 +318,13 @@
       else if (route === 'labels') v = window.MS_ADMIN.labels();
       else if (route === 'couriers') v = window.MS_ADMIN.couriers();
       else if (route === 'merchants') v = window.MS_ADMIN.merchants();
+      else if (route === 'users') v = window.MS_USERS.users();
+      else if (route === 'rates') v = window.MS_ADMIN.rates();
+      else if (route === 'audit') v = window.MS_ADMIN.audit();
+      else if (route === 'money') v = window.MS_MONEY.moneyScreen();
+      else if (route === 'pickups') v = window.MS_MONEY.pickupsAdmin();
       else v = window.MS_ADMIN.dashboard();
-      renderAdmin(v, v.crumb, EMPLOYEE_NAV);
+      renderAdmin(v, v.crumb, navFor('employee'));
       return;
     }
 
@@ -327,7 +350,7 @@
     else if (route === 'pickups') view = window.MS_MONEY.pickupsAdmin();
     else if (route === 'statement' && id) view = window.MS_MONEY.statement(id, { admin: true });
     else view = window.MS_ADMIN.dashboard();
-    renderAdmin(view, view.crumb);
+    renderAdmin(view, view.crumb, navFor('admin'));
   }
 
   function afterAuth() {
