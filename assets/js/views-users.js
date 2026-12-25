@@ -4,10 +4,10 @@
   const S = window.MS_STORE;
   const U = window.MS;
 
-  const ROLE_LABEL = { admin: 'إدارة', courier: 'مندوب', merchant: 'تاجر' };
+  const ROLE_LABEL = { admin: 'إدارة', courier: 'مندوب', merchant: 'تاجر', employee: 'موظف' };
 
   function loginOf(u) {
-    return u.role === 'courier' ? (u.phone || '—') : (u.username || '—');
+    return u.role === 'merchant' ? (u.username || '—') : (u.phone || '—');
   }
 
   function dtxt(iso) {
@@ -15,14 +15,26 @@
     return U.d(iso) + ' — ' + U.t(iso);
   }
 
+  let TITLES = [];
+  const titleName = (id) => { const t = TITLES.find((x) => x.id === id); return t ? t.name : ''; };
+
+  function titleSelect(id, label, current) {
+    return '<label style="display:block;margin-bottom:10px"><div style="font-size:11.5px;color:var(--muted);margin-bottom:5px">' +
+      label + '</div><select class="inp" id="' + id + '" style="width:100%">' +
+      '<option value="">بدون مسمى</option>' +
+      TITLES.map((t) => '<option value="' + U.esc(t.id) + '"' + (current === t.id ? ' selected' : '') + '>' +
+        U.esc(t.name) + '</option>').join('') + '</select></label>';
+  }
+
   function row(u) {
     return '<tr data-id="' + U.esc(u.id) + '">' +
       '<td><div class="person"><div class="avatar" style="width:30px;height:30px;border-radius:9px;font-size:11px">' +
       U.esc((u.name || '؟').slice(0, 2)) + '</div><div><div class="nm" style="font-size:12.5px">' +
       U.esc(u.name) + '</div><div class="sb">' + U.esc(u.id) + '</div></div></div></td>' +
-      '<td><span class="pill ' + (u.role === 'admin' ? 'plain' : u.role === 'courier' ? 'transit' : 'ready') + '">' +
+      '<td><span class="pill ' + (u.role === 'admin' ? 'plain' : u.role === 'courier' ? 'transit' : u.role === 'employee' ? 'review' : 'ready') + '">' +
       ROLE_LABEL[u.role] + '</span></td>' +
       '<td class="td-muted" dir="ltr" style="text-align:end">' + U.esc(loginOf(u)) + '</td>' +
+      '<td>' + ((u.role === 'employee' || u.role === 'admin') ? U.esc(u.jobTitle || '—') : '<span class="td-muted">—</span>') + '</td>' +
       '<td>' + (u.active
         ? '<span class="pill delivered"><i></i>شغّال</span>'
         : '<span class="pill returned"><i></i>موقوف</span>') + '</td>' +
@@ -42,13 +54,15 @@
       '<div class="page-sub">كل الحسابات اللي بتدخل النظام — الإدارة، المناديب، والتجار. كل عملية هنا بتتسجل في سجل الحركات.</div></div>' +
       '<div class="actions"><button class="btn btn-primary" id="newUser">' + U.icon('plus') + 'مستخدم جديد</button></div></div>' +
       '<div class="card"><div class="card-head"><h3 class="card-title">الحسابات</h3><span class="spacer"></span>' +
+      '<button class="btn btn-sm" id="titlesBtn">المسميات الوظيفية</button>' +
       '<span class="pill plain" id="uCount">…</span></div>' +
       '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>الاسم</th><th>النوع</th>' +
-      '<th style="text-align:end">بيدخل بـ</th><th>الحالة</th><th>آخر دخول</th><th></th></tr></thead>' +
-      '<tbody id="uBody"><tr><td colspan="6" class="td-muted">بنحمّل…</td></tr></tbody></table></div></div>' +
+      '<th style="text-align:end">بيدخل بـ</th><th>المسمى الوظيفي</th><th>الحالة</th><th>آخر دخول</th><th></th></tr></thead>' +
+      '<tbody id="uBody"><tr><td colspan="7" class="td-muted">بنحمّل…</td></tr></tbody></table></div></div>' +
       '<div class="card" style="margin-top:14px"><div class="card-body" style="font-size:12px;color:var(--muted);line-height:1.9">' +
       '<b style="color:var(--gold)">إزاي الحسابات بتشتغل:</b> المندوب بيدخل برقم موبايله والرقم السري. ' +
-      'التاجر بيدخل باسم مستخدم والرقم السري. الرقم السري من ٤ لـ ٨ أرقام، وبيتخزن مشفّر — ' +
+      'التاجر بيدخل باسم مستخدم والرقم السري. الموظف بيدخل برقم موبايله، ويقدر يعمل شحنات ويتابع حالتها ويشوف المناديب — ' +
+      'بس ميقدرش يفتح الفلوس ولا يدير المستخدمين. الرقم السري من ٤ لـ ٨ أرقام، وبيتخزن مشفّر — ' +
       'لو حد نسي رقمه، الإدارة بتعمله رقم جديد من هنا والحساب بيخرج من كل الأجهزة.' +
       '</div></div>';
 
@@ -58,6 +72,8 @@
         load(root);
         const nb = root.querySelector('#newUser');
         if (nb) nb.addEventListener('click', () => createModal());
+        const tb = root.querySelector('#titlesBtn');
+        if (tb) tb.addEventListener('click', titlesModal);
       }
     };
   }
@@ -66,10 +82,11 @@
     const body = root.querySelector('#uBody');
     const count = root.querySelector('#uCount');
     try {
-      const r = await S.users();
+      const [r, titles] = await Promise.all([S.users(), S.jobTitles()]);
+      TITLES = titles || [];
       const list = r.users || [];
       count.textContent = list.length + ' حساب';
-      body.innerHTML = list.length ? list.map(row).join('') : '<tr><td colspan="6" class="td-muted">مفيش حسابات</td></tr>';
+      body.innerHTML = list.length ? list.map(row).join('') : '<tr><td colspan="7" class="td-muted">مفيش حسابات</td></tr>';
       body.querySelectorAll('tr[data-id]').forEach((tr) => {
         const u = list.find((x) => x.id === tr.dataset.id);
         tr.querySelectorAll('button[data-act]').forEach((b) => {
@@ -82,7 +99,7 @@
         });
       });
     } catch (e) {
-      body.innerHTML = '<tr><td colspan="6" class="td-muted">' + U.esc(e.message || 'تعذّر التحميل') + '</td></tr>';
+      body.innerHTML = '<tr><td colspan="7" class="td-muted">' + U.esc(e.message || 'تعذّر التحميل') + '</td></tr>';
     }
   }
 
@@ -112,7 +129,8 @@
     let role = 'courier';
     const body = '<div style="display:flex;gap:8px;margin-bottom:14px">' +
       '<button class="btn" data-role="courier" id="rC">مندوب</button>' +
-      '<button class="btn" data-role="merchant" id="rM">تاجر</button></div>' +
+      '<button class="btn" data-role="merchant" id="rM">تاجر</button>' +
+      '<button class="btn" data-role="employee" id="rE">موظف</button></div>' +
       '<div id="cFields">' +
       field('cName', 'الاسم', '', { ph: 'اسم المندوب أو التاجر' }) +
       field('cPhone', 'رقم الموبايل (بيتسجل بيه الدخول)', '', { dir: 'ltr', ph: '01xxxxxxxxx', maxlength: 11 }) +
@@ -127,7 +145,13 @@
         role = r;
         scrim.querySelector('#rC').className = 'btn' + (r === 'courier' ? ' btn-primary' : '');
         scrim.querySelector('#rM').className = 'btn' + (r === 'merchant' ? ' btn-primary' : '');
-        scrim.querySelector('#cFields').innerHTML = r === 'courier'
+        scrim.querySelector('#rE').className = 'btn' + (r === 'employee' ? ' btn-primary' : '');
+        scrim.querySelector('#cFields').innerHTML = r === 'employee'
+          ? field('cName', 'اسم الموظف', scrim.querySelector('#cName') ? scrim.querySelector('#cName').value : '', { ph: 'اسم الموظف' }) +
+            field('cPhone', 'رقم الموبايل (بيتسجل بيه الدخول)', '', { dir: 'ltr', ph: '01xxxxxxxxx', maxlength: 11 }) +
+            titleSelect('cTitle', 'المسمى الوظيفي', '') +
+            field('cPin', 'الرقم السري اللي هيدخل بيه (٤-٨ أرقام)', '', { dir: 'ltr', type: 'password', maxlength: 8 })
+          : r === 'courier'
           ? field('cName', 'الاسم', scrim.querySelector('#cName') ? scrim.querySelector('#cName').value : '', { ph: 'اسم المندوب' }) +
             field('cPhone', 'رقم الموبايل (بيتسجل بيه الدخول)', '', { dir: 'ltr', ph: '01xxxxxxxxx', maxlength: 11 }) +
             field('cZone', 'المنطقة (اختياري)', '', { ph: 'مثال: مدينة نصر' }) +
@@ -139,11 +163,17 @@
       };
       scrim.querySelector('#rC').addEventListener('click', () => setRole('courier'));
       scrim.querySelector('#rM').addEventListener('click', () => setRole('merchant'));
+      scrim.querySelector('#rE').addEventListener('click', () => setRole('employee'));
       scrim.querySelector('#cCancel').addEventListener('click', close);
       scrim.querySelector('#cSave').addEventListener('click', async () => {
         const v = (id) => { const el = scrim.querySelector('#' + id); return el ? el.value.trim() : ''; };
         const payload = { role, name: v('cName'), pin: v('cPin') };
         if (role === 'courier') { payload.phone = v('cPhone'); payload.zone = v('cZone'); }
+        else if (role === 'employee') {
+          payload.phone = v('cPhone');
+          const ts = scrim.querySelector('#cTitle');
+          if (ts && ts.value) payload.jobTitleId = ts.value;
+        }
         else { payload.username = v('cUser'); payload.phone2 = v('cPhone'); }
         const btn = scrim.querySelector('#cSave');
         btn.disabled = true;
@@ -162,9 +192,10 @@
 
   function editModal(u) {
     const body = field('eName', 'الاسم', u.name) +
-      (u.role === 'courier'
+      (u.role !== 'merchant'
         ? field('eLogin', 'رقم الموبايل (بيتسجل بيه الدخول)', u.phone, { dir: 'ltr', maxlength: 11 })
         : field('eLogin', 'اسم المستخدم للدخول', u.username, { dir: 'ltr' })) +
+      ((u.role === 'employee' || u.role === 'admin') ? titleSelect('eTitle', 'المسمى الوظيفي', u.jobTitleId || '') : '') +
       errBox('eErr');
     const foot = '<button class="btn" id="eCancel">إلغاء</button>' +
       '<button class="btn btn-primary" id="eSave">حفظ التعديل</button>';
@@ -173,7 +204,11 @@
       scrim.querySelector('#eSave').addEventListener('click', async () => {
         const payload = { name: scrim.querySelector('#eName').value.trim() };
         const login = scrim.querySelector('#eLogin').value.trim();
-        if (u.role === 'courier') payload.phone = login; else payload.username = login;
+        if (u.role !== 'merchant') payload.phone = login; else payload.username = login;
+        if (u.role === 'employee' || u.role === 'admin') {
+          const ts = scrim.querySelector('#eTitle');
+          payload.jobTitleId = ts && ts.value ? ts.value : null;
+        }
         const btn = scrim.querySelector('#eSave');
         btn.disabled = true;
         try {
@@ -186,6 +221,59 @@
           showErr(scrim, 'eErr', e.message || 'حصل خطأ');
         }
       });
+    });
+  }
+
+  function titlesModal() {
+    const body = '<div style="font-size:12.5px;color:var(--muted);line-height:1.8;margin-bottom:12px">' +
+      'دي المسميات اللي بتختار منها لكل موظف. سمّيها باللي بيستخدمه في الشركة — تقدر تضيف وتعدّل وتحذف.</div>' +
+      '<div id="tList" style="margin-bottom:12px"></div>' +
+      '<div style="display:flex;gap:8px"><input class="inp" id="tNew" placeholder="مسمى جديد" style="flex:1">' +
+      '<button class="btn btn-primary" id="tAdd">إضافة</button></div>' + errBox('tErr2');
+    const foot = '<button class="btn" id="tClose">إغلاق</button>';
+
+    U.modal('المسميات الوظيفية', body, foot, (scrim, close) => {
+      const listEl = scrim.querySelector('#tList');
+      const draw = () => {
+        listEl.innerHTML = TITLES.length ? TITLES.map((t) =>
+          '<div style="display:flex;gap:8px;align-items:center;margin-bottom:6px">' +
+          '<input class="inp" data-tid="' + U.esc(t.id) + '" value="' + U.esc(t.name) + '" style="flex:1">' +
+          '<button class="btn btn-sm" data-save="' + U.esc(t.id) + '">حفظ</button>' +
+          '<button class="btn btn-sm btn-danger" data-del="' + U.esc(t.id) + '">حذف</button></div>').join('')
+          : '<div class="td-muted" style="font-size:12px">مفيش مسميات — ضيف واحد تحت.</div>';
+        listEl.querySelectorAll('[data-save]').forEach((b) => b.addEventListener('click', async () => {
+          const inp = listEl.querySelector('[data-tid="' + b.dataset.save + '"]');
+          try {
+            await S.updateJobTitle(b.dataset.save, inp.value.trim());
+            TITLES = await S.jobTitles();
+            U.toast('تم حفظ المسمى');
+            draw();
+            U.render();
+          } catch (e) { showErr(scrim, 'tErr2', e.message || 'تعذّر الحفظ'); }
+        }));
+        listEl.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', async () => {
+          try {
+            await S.deleteJobTitle(b.dataset.del);
+            TITLES = await S.jobTitles();
+            U.toast('تم حذف المسمى');
+            draw();
+            U.render();
+          } catch (e) { showErr(scrim, 'tErr2', e.message || 'تعذّر الحذف'); }
+        }));
+      };
+      draw();
+      scrim.querySelector('#tAdd').addEventListener('click', async () => {
+        const inp = scrim.querySelector('#tNew');
+        try {
+          await S.createJobTitle(inp.value.trim());
+          inp.value = '';
+          TITLES = await S.jobTitles();
+          U.toast('تمت إضافة المسمى');
+          draw();
+          U.render();
+        } catch (e) { showErr(scrim, 'tErr2', e.message || 'تعذّر الإضافة'); }
+      });
+      scrim.querySelector('#tClose').addEventListener('click', close);
     });
   }
 
