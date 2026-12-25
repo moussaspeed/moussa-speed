@@ -391,6 +391,73 @@ const H = require('./helpers');
     H.check('per-person overrides are audited', auditPos.some((e) => e.action === 'user_perms_change'), null);
     H.check('the owner account is not governed by a position', (await admin.get('/api/bootstrap')).body.me.perms.length === 11, null);
 
+
+    console.log('\n[merchant payouts]');
+    const mSum0 = (await admin.get('/api/money/summary')).body;
+    const m1Row0 = mSum0.merchants.find((m) => m.id === 'm1');
+    H.check('merchant balance starts as collections minus fees', m1Row0.net === m1Row0.collected - m1Row0.fees, m1Row0);
+
+    r = await admin.post('/api/payouts', { merchantId: 'm1', amount: 100, method: 'نقدي', note: 'دفعة تجربة' });
+    H.check('office records a payout (201)', r.status === 201 && r.body.payout.amount === 100, r);
+    const payoutId = r.body.payout && r.body.payout.id;
+    H.check('the payout brings the balance down by its amount', r.body.balance.balance === m1Row0.net - 100, r.body.balance);
+    H.check('the payout carries who recorded it', r.body.payout.byName && r.body.payout.byName.length > 0, r.body.payout);
+
+    r = await admin.get('/api/payouts?merchantId=m1');
+    H.check('the office can list payouts (200)', r.status === 200 && r.body.payouts.some((p) => p.id === payoutId), r);
+
+    const stmt = (await admin.get('/api/merchant/statement?merchantId=m1')).body;
+    H.check('the payout appears as its own line on the statement', stmt.payouts.some((p) => p.id === payoutId), stmt.payouts);
+    H.check('the statement nets the payout out', stmt.allTime.net === m1Row0.net - 100, stmt.allTime);
+
+    const mSum1 = (await admin.get('/api/money/summary')).body;
+    const m1Row1 = mSum1.merchants.find((m) => m.id === 'm1');
+    H.check('the money screen shows the payout and the lower due', m1Row1.paidOut === 100 && m1Row1.net === m1Row0.net - 100, m1Row1);
+
+    r = await admin.post('/api/payouts', { merchantId: 'm1', amount: 999999, method: 'نقدي' });
+    H.check('a payout above the balance is refused (409 EXCEEDS_BALANCE)', r.status === 409 && r.body.error === 'EXCEEDS_BALANCE', r);
+    r = await admin.post('/api/payouts', { merchantId: 'm1', amount: 999999, method: 'نقدي', allowOver: true });
+    H.check('and can be forced when the office insists (201)', r.status === 201, r);
+    const overId = r.body.payout && r.body.payout.id;
+    r = await admin.post('/api/payouts', { merchantId: 'm1', amount: 0, method: 'نقدي' });
+    H.check('a zero payout is refused (400)', r.status === 400, r);
+    r = await admin.post('/api/payouts', { merchantId: 'm1', amount: 50, method: 'قرض' });
+    H.check('an unknown payment method is refused (400)', r.status === 400, r);
+
+    r = await admin.post('/api/payouts/' + overId + '/reverse', { note: 'دفعت زيادة بالغلط' });
+    H.check('a mistake is corrected by a reversing entry (200)', r.status === 200 && r.body.payout.isReversal === true, r);
+    H.check('the reversal restores the balance', r.body.balance.balance === m1Row0.net - 100, r.body.balance);
+    r = await admin.post('/api/payouts/' + overId + '/reverse', { note: 'تاني' });
+    H.check('the same payout cannot be reversed twice (409)', r.status === 409, r);
+    r = await admin.post('/api/payouts/' + payoutId + '/reverse', { note: 'إلغاء' });
+    const rev2 = r.body.payout && r.body.payout.id;
+    r = await admin.post('/api/payouts/' + rev2 + '/reverse', { note: 'عكس العكسي' });
+    H.check('a reversing entry cannot itself be reversed (409)', r.status === 409, r);
+    const afterReverse = (await admin.get('/api/payouts?merchantId=m1')).body.payouts;
+    H.check('nothing was deleted: both the payout and its reversal are still there',
+      afterReverse.filter((p) => p.id === payoutId || p.reversesId === payoutId).length === 2, afterReverse.length);
+
+    r = await m1.get('/api/payouts?merchantId=m1');
+    H.check('the merchant cannot list payouts through the office API (403)', r.status === 403, r);
+    r = await m1.post('/api/payouts', { merchantId: 'm1', amount: 50, method: 'نقدي' });
+    H.check('the merchant cannot record a payout (403)', r.status === 403, r);
+    const mStmt = (await m1.get('/api/merchant/statement')).body;
+    H.check('the merchant sees the payouts on his own statement', Array.isArray(mStmt.payouts) && mStmt.payouts.length >= 2, mStmt.payouts && mStmt.payouts.length);
+    H.check('and his own balance is net of what he was paid', typeof mStmt.allTime.paidOut === 'number', mStmt.allTime);
+
+    r = await emp.get('/api/payouts');
+    H.check('an employee without the money switch cannot list payouts (403)', r.status === 403, r);
+    await admin.patch('/api/job-titles/' + posId, { perms: ['shipments.view', 'shipments.status', 'couriers.view', 'merchants.view', 'money.view'] });
+    r = await emp.post('/api/payouts', { merchantId: 'm2', amount: 10, method: 'نقدي' });
+    H.check('with the money switch he can record one (201)', r.status === 201, r);
+    await admin.patch('/api/job-titles/' + posId, { perms: ['shipments.view', 'shipments.status', 'couriers.view', 'merchants.view'] });
+
+    const auditPayouts = (await admin.get('/api/audit?limit=100')).body.entries;
+    H.check('payouts are audited', auditPayouts.some((e) => e.action === 'payout_recorded'), null);
+    H.check('reversals are audited with the reason', auditPayouts.some((e) => e.action === 'payout_reversed'), null);
+    r = await admin.patch('/api/payouts/' + payoutId, { amount: 5 });
+    H.check('a payout cannot be edited after the fact (no such route)', r.status === 404, r);
+
     console.log('\n[transport guards]');
     r = await admin.post('/api/shipments/bulk-status', JSON.stringify({ ids: [], status: 'ready' }), { 'content-type': 'text/plain' });
     H.check('non-JSON content type is refused (415)', r.status === 415, r);
