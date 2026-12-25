@@ -85,7 +85,7 @@ async function oneShipment(repo, id) {
 
 /* ---------- نطاق الرؤية حسب الدور ---------- */
 function scopeWhere(user) {
-  if (user.role === 'admin') return { where: '', params: [] };
+  if (user.role === 'admin' || user.role === 'employee') return { where: '', params: [] };
   if (user.role === 'courier') {
     if (!user.courier_id) throw forbidden();
     return { where: 'courier_id = ?', params: [user.courier_id] };
@@ -99,7 +99,7 @@ function scopeWhere(user) {
 
 function canSee(user, ship) {
   if (!user) return false;
-  if (user.role === 'admin') return true;
+  if (user.role === 'admin' || user.role === 'employee') return true;
   if (user.role === 'courier') return ship.courier_id === user.courier_id;
   if (user.role === 'merchant') return ship.merchant_id === user.merchant_id;
   return false;
@@ -108,6 +108,10 @@ function canSee(user, ship) {
 function requireAdmin(user) {
   if (!user) throw new HttpError(401, 'UNAUTHENTICATED', 'لازم تسجّل الدخول الأول.');
   if (user.role !== 'admin') throw forbidden('العملية دي للإدارة بس.');
+}
+function requireOffice(user) {
+  if (!user) throw new HttpError(401, 'UNAUTHENTICATED', 'لازم تسجّل الدخول الأول.');
+  if (user.role !== 'admin' && user.role !== 'employee') throw forbidden('العملية دي لمكتب الشركة بس.');
 }
 function requireUser(user) {
   if (!user) throw new HttpError(401, 'UNAUTHENTICATED', 'لازم تسجّل الدخول الأول.');
@@ -122,7 +126,7 @@ async function bootstrap(ctx) {
   const governorates = (await repo.all('SELECT name, fee FROM governorates ORDER BY sort')).map((g) => ({ name: g.name, fee: Number(g.fee) }));
 
   let couriers = [];
-  if (user.role === 'admin') {
+  if (user.role === 'admin' || user.role === 'employee') {
     couriers = await repo.all('SELECT id, name, phone, zone FROM couriers WHERE active = 1 ORDER BY id');
   } else if (user.role === 'courier') {
     couriers = await repo.all('SELECT id, name, phone, zone FROM couriers WHERE id = ?', [user.courier_id]);
@@ -138,7 +142,8 @@ async function bootstrap(ctx) {
   return {
     status: 200,
     body: {
-      me: A.publicUser(user),
+      me: Object.assign(A.publicUser(user), (user.role === 'employee' || user.role === 'admin')
+        ? { jobTitle: await jobTitleName(repo, user.job_title_id) } : {}),
       company: { name: 'موسى سبيد', latin: 'MOUSSA SPEED', phone: '01000000000' },
       governorates, merchants, couriers, shipments,
       serverTime: new Date().toISOString()
@@ -169,7 +174,7 @@ async function getShipment(ctx) {
 /* ---------- إنشاء شحنة (إدارة فقط) ---------- */
 async function createShipment(ctx) {
   const { repo, user, body, ip } = ctx;
-  requireAdmin(user);
+  requireOffice(user);
   const b = body || {};
   const merchant = await repo.get('SELECT id FROM merchants WHERE id = ?', [String(b.merchantId || '')]);
   if (!merchant) throw bad('تاجر غير معروف');
@@ -271,6 +276,7 @@ async function setStatus(ctx) {
 async function collect(ctx) {
   const { repo, user, params, ip } = ctx;
   requireUser(user);
+  if (user.role === 'employee') throw forbidden('تحصيل الفلوس للمناديب والإدارة بس.');
   const row = await repo.get('SELECT * FROM shipments WHERE id = ?', [params.id]);
   if (!row) throw notFound();
   if (!canSee(user, row)) throw forbidden('مش مسموح تحصّل شحنة مش معاك.');
@@ -295,7 +301,7 @@ async function collect(ctx) {
 /* ---------- تعيين مندوب (إدارة) ---------- */
 async function assignCourier(ctx) {
   const { repo, user, params, body, ip } = ctx;
-  requireAdmin(user);
+  requireOffice(user);
   const row = await repo.get('SELECT * FROM shipments WHERE id = ?', [params.id]);
   if (!row) throw notFound();
   const courierId = (body || {}).courierId ? String(body.courierId) : null;
@@ -317,7 +323,7 @@ async function assignCourier(ctx) {
 /* ---------- تغيير حالة جماعي (إدارة) ---------- */
 async function bulkStatus(ctx) {
   const { repo, user, body, ip } = ctx;
-  requireAdmin(user);
+  requireOffice(user);
   const ids = Array.isArray((body || {}).ids) ? body.ids.map(String) : [];
   if (!ids.length || ids.length > 200) throw bad('اختار من ١ لـ ٢٠٠ شحنة');
   const status = String((body || {}).status || '');
@@ -619,7 +625,7 @@ async function courierHeld(repo, courierId) {
 async function courierCash(ctx) {
   const { repo, user } = ctx;
   requireUser(user);
-  if (user.role === 'merchant') throw forbidden('الصفحة دي للمناديب والإدارة بس.');
+  if (user.role === 'merchant' || user.role === 'employee') throw forbidden('الصفحة دي للمناديب والإدارة بس.');
   const courierId = user.role === 'admin' ? String(ctx.query.courierId || '') : user.courier_id;
   if (!courierId) throw bad('حدد المندوب');
   if (user.role === 'courier' && courierId !== user.courier_id) throw forbidden();
@@ -715,10 +721,19 @@ async function confirmHandover(ctx) {
   return { status: 200, body: { handover: handoverJson(fresh), held: await courierHeld(repo, row.courier_id) } };
 }
 
+/* ---------- قائمة تسليمات النقدية (مكتب الشركة) ---------- */
+async function listHandovers(ctx) {
+  const { repo, user } = ctx;
+  requireAdmin(user);
+  const rows = await repo.all('SELECT * FROM handovers ORDER BY reported_at DESC LIMIT 100');
+  return { status: 200, body: { handovers: rows.map(handoverJson) } };
+}
+
 /* ---------- شاشة الفلوس للإدارة ---------- */
 async function moneySummary(ctx) {
   const { repo, user } = ctx;
   requireAdmin(user);
+  if (user.role === 'employee') throw forbidden();
   const dayQ = String(ctx.query.date || '').trim();
   const day = TZ.validDate(dayQ) ? dayQ : TZ.todayInTz();
   const dayStart = TZ.dayStartIso(day);
@@ -787,12 +802,96 @@ async function moneySummary(ctx) {
 }
 
 
+/* ---------- المسميات الوظيفية ---------- */
+const DEFAULT_TITLES = ['CEO', 'مدير مكتب', 'موظف خدمة عملاء', 'موظف متابعة شحنات', 'محاسب', 'مسؤول مخزن'];
+
+async function jobTitleName(repo, id) {
+  if (!id) return null;
+  const r = await repo.get('SELECT name FROM job_titles WHERE id = ?', [id]);
+  return r ? r.name : null;
+}
+
+async function ensureDefaults(repo) {
+  let rows = await repo.all('SELECT id, name FROM job_titles ORDER BY sort, name');
+  if (!rows.length) {
+    for (let i = 0; i < DEFAULT_TITLES.length; i++) {
+      try { await repo.run('INSERT INTO job_titles (id, name, sort) VALUES (?,?,?)', ['jt' + (i + 1), DEFAULT_TITLES[i], i + 1]); } catch (e) { /* موجود */ }
+    }
+    rows = await repo.all('SELECT id, name FROM job_titles ORDER BY sort, name');
+  }
+  /* حساب صاحب الشركة بياخد مسمى CEO لحد ما هو يغيّره بنفسه */
+  const ceo = rows.find((r) => r.name === 'CEO');
+  if (ceo) await repo.run("UPDATE users SET job_title_id = ? WHERE role = 'admin' AND job_title_id IS NULL", [ceo.id]);
+  return rows;
+}
+
+async function listJobTitles(ctx) {
+  const { repo, user } = ctx;
+  requireUser(user);
+  const rows = await ensureDefaults(repo);
+  return { status: 200, body: { titles: rows } };
+}
+
+async function createJobTitle(ctx) {
+  const { repo, user, body, ip } = ctx;
+  requireAdmin(user);
+  const name = str((body || {}).name, 2, 40, 'المسمى الوظيفي');
+  const dup = await repo.get('SELECT id FROM job_titles WHERE name = ?', [name]);
+  if (dup) throw conflict('TITLE_TAKEN', 'المسمى ده موجود بالفعل');
+  const max = await repo.get('SELECT COALESCE(MAX(sort), 0) AS m FROM job_titles');
+  const id = 'jt' + Date.now().toString(36);
+  await repo.tx(async (t) => {
+    await t.run('INSERT INTO job_titles (id, name, sort) VALUES (?,?,?)', [id, name, Number(max.m) + 1]);
+    await A.logAudit(t, {
+      user_id: user.id, user_name: user.name, role: user.role, action: 'job_title_create',
+      entity: 'job_title', entity_id: id, to_value: name, ip
+    });
+  });
+  return { status: 201, body: { title: { id, name } } };
+}
+
+async function updateJobTitle(ctx) {
+  const { repo, user, params, body, ip } = ctx;
+  requireAdmin(user);
+  const row = await repo.get('SELECT * FROM job_titles WHERE id = ?', [params.id]);
+  if (!row) throw notFound('المسمى غير موجود');
+  const name = str((body || {}).name, 2, 40, 'المسمى الوظيفي');
+  const dup = await repo.get('SELECT id FROM job_titles WHERE name = ? AND id <> ?', [name, row.id]);
+  if (dup) throw conflict('TITLE_TAKEN', 'المسمى ده موجود بالفعل');
+  await repo.tx(async (t) => {
+    await t.run('UPDATE job_titles SET name = ? WHERE id = ?', [name, row.id]);
+    await A.logAudit(t, {
+      user_id: user.id, user_name: user.name, role: user.role, action: 'job_title_update',
+      entity: 'job_title', entity_id: row.id, from_value: row.name, to_value: name, ip
+    });
+  });
+  return { status: 200, body: { title: { id: row.id, name } } };
+}
+
+async function deleteJobTitle(ctx) {
+  const { repo, user, params, ip } = ctx;
+  requireAdmin(user);
+  const row = await repo.get('SELECT * FROM job_titles WHERE id = ?', [params.id]);
+  if (!row) throw notFound('المسمى غير موجود');
+  const used = await repo.get('SELECT COUNT(*) AS n FROM users WHERE job_title_id = ?', [row.id]);
+  if (Number(used.n) > 0) throw conflict('TITLE_IN_USE', 'المسمى ده مستخدم مع ' + Number(used.n) + ' موظف — غيّر مسماهم الأول.');
+  await repo.tx(async (t) => {
+    await t.run('DELETE FROM job_titles WHERE id = ?', [row.id]);
+    await A.logAudit(t, {
+      user_id: user.id, user_name: user.name, role: user.role, action: 'job_title_delete',
+      entity: 'job_title', entity_id: row.id, from_value: row.name, ip
+    });
+  });
+  return { status: 200, body: { ok: true } };
+}
+
 /* ---------- إدارة المستخدمين (إدارة فقط) ---------- */
 function userJson(r) {
   return {
     id: r.id, role: r.role, name: r.name,
     phone: r.phone || null, username: r.username || null,
     courierId: r.courier_id || null, merchantId: r.merchant_id || null,
+    jobTitleId: r.job_title_id || null, jobTitle: r.job_title || null,
     active: !!Number(r.active), lastLoginAt: r.last_login_at || null,
     createdAt: r.created_at
   };
@@ -807,7 +906,7 @@ function validPin(pin) {
 async function listUsers(ctx) {
   const { repo, user } = ctx;
   requireAdmin(user);
-  const rows = await repo.all('SELECT * FROM users ORDER BY role, name');
+  const rows = await repo.all('SELECT u.*, j.name AS job_title FROM users u LEFT JOIN job_titles j ON j.id = u.job_title_id ORDER BY u.role, u.name');
   return { status: 200, body: { users: rows.map(userJson) } };
 }
 
@@ -816,12 +915,12 @@ async function createUser(ctx) {
   requireAdmin(user);
   const b = body || {};
   const role = String(b.role || '');
-  if (role !== 'courier' && role !== 'merchant') throw bad('النوع لازم مندوب أو تاجر');
+  if (role !== 'courier' && role !== 'merchant' && role !== 'employee') throw bad('النوع لازم مندوب أو تاجر أو موظف');
   const name = str(b.name, 2, 60, 'الاسم');
   const pin = validPin(b.pin);
 
   let login = null;
-  if (role === 'courier') {
+  if (role === 'courier' || role === 'employee') {
     login = String(b.phone || '').trim();
     if (!/^01[0-9]{9}$/.test(login)) throw bad('رقم الموبايل لازم يبدأ بـ 01 ويكون ١١ رقم');
   } else {
@@ -831,10 +930,23 @@ async function createUser(ctx) {
   const clash = await repo.get('SELECT id FROM users WHERE phone = ? OR username = ?', [login, login]);
   if (clash) throw conflict('LOGIN_TAKEN', 'الدخول ده مستخدم بالفعل');
 
+  let jobTitleId = null;
+  if (role === 'employee' && (b.jobTitleId || b.jobTitle)) {
+    const t = b.jobTitleId
+      ? await repo.get('SELECT id FROM job_titles WHERE id = ?', [String(b.jobTitleId)])
+      : await repo.get('SELECT id FROM job_titles WHERE name = ?', [String(b.jobTitle)]);
+    if (!t) throw bad('المسمى الوظيفي غير معروف');
+    jobTitleId = t.id;
+  }
+
   const out = await repo.tx(async (t) => {
     const now = new Date().toISOString();
     let courierId = null, merchantId = null, userId;
-    if (role === 'courier') {
+    if (role === 'employee') {
+      userId = 'u-emp' + Date.now().toString(36).slice(-5);
+      await t.run('INSERT INTO users (id, role, name, phone, username, pin_hash, courier_id, merchant_id, job_title_id, active, created_at) VALUES (?,?,?,?,NULL,?,NULL,NULL,?,1,?)',
+        [userId, 'employee', name, login, hashPin(pin), jobTitleId, now]);
+    } else if (role === 'courier') {
       const max = await t.get("SELECT COALESCE(MAX(CAST(substr(id, 2) AS INTEGER)), 0) AS m FROM couriers WHERE id LIKE 'c%'");
       courierId = 'c' + (Number(max.m) + 1);
       await t.run('INSERT INTO couriers (id, name, phone, zone, active) VALUES (?,?,?,?,1)', [courierId, name, login, str(b.zone || '', 0, 60, 'المنطقة')]);
@@ -846,7 +958,7 @@ async function createUser(ctx) {
       merchantId = 'm' + (Number(max.m) + 1);
       await t.run('INSERT INTO merchants (id, name, phone, created_at) VALUES (?,?,?,?)', [merchantId, name, str(b.phone2 || '', 0, 20, 'تليفون'), now]);
       userId = 'u-' + merchantId;
-      await t.run('INSERT INTO users (id, role, name, phone, username, pin_hash, courier_id, merchant_id, active, created_at) VALUES (?,?,NULL,?,?,NULL,?,1,?)',
+      await t.run('INSERT INTO users (id, role, name, phone, username, pin_hash, courier_id, merchant_id, active, created_at) VALUES (?,?,?,NULL,?,?,NULL,?,1,?)',
         [userId, 'merchant', name, login, hashPin(pin), merchantId, now]);
     }
     await A.logAudit(t, {
@@ -870,7 +982,7 @@ async function updateUser(ctx) {
 
   const changes = {};
   if (b.name !== undefined) changes.name = str(b.name, 2, 60, 'الاسم');
-  if (b.phone !== undefined && row.role === 'courier') {
+  if (b.phone !== undefined && (row.role === 'courier' || row.role === 'employee')) {
     const ph = String(b.phone).trim();
     if (!/^01[0-9]{9}$/.test(ph)) throw bad('رقم الموبايل غير صحيح');
     const clash = await repo.get('SELECT id FROM users WHERE phone = ? AND id <> ?', [ph, row.id]);
@@ -889,6 +1001,14 @@ async function updateUser(ctx) {
     changes.active = b.active ? 1 : 0;
   }
   if (b.zone !== undefined && row.courier_id) changes.zone = str(b.zone, 0, 60, 'المنطقة');
+  if (b.jobTitleId !== undefined && (row.role === 'employee' || row.role === 'admin')) {
+    if (b.jobTitleId === null || b.jobTitleId === '') changes.jobTitleId = null;
+    else {
+      const t = await repo.get('SELECT id FROM job_titles WHERE id = ?', [String(b.jobTitleId)]);
+      if (!t) throw bad('المسمى الوظيفي غير معروف');
+      changes.jobTitleId = t.id;
+    }
+  }
   if (!Object.keys(changes).length) throw bad('مفيش تغييرات');
 
   await repo.tx(async (t) => {
@@ -897,6 +1017,7 @@ async function updateUser(ctx) {
     ['name', 'phone', 'username', 'active'].forEach((k) => {
       if (changes[k] !== undefined) { sets.push(k + ' = ?'); vals.push(changes[k]); }
     });
+    if (changes.jobTitleId !== undefined) { sets.push('job_title_id = ?'); vals.push(changes.jobTitleId); }
     await t.run('UPDATE users SET ' + sets.join(', ') + ' WHERE id = ?', vals.concat([row.id]));
     if (row.courier_id) {
       if (changes.name !== undefined) await t.run('UPDATE couriers SET name = ? WHERE id = ?', [changes.name, row.courier_id]);
@@ -944,5 +1065,6 @@ module.exports = {
   // المرحلة التانية
   merchantRatesEndpoint, merchantCreateShipment, createPickup, listPickups, updatePickup,
   statement, courierCash, createHandover, confirmHandover, moneySummary,
-  listUsers, createUser, updateUser, setUserPin
+  listUsers, createUser, updateUser, setUserPin, listHandovers,
+  listJobTitles, createJobTitle, updateJobTitle, deleteJobTitle, ensureDefaults
 };
