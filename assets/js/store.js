@@ -262,6 +262,16 @@
   async function deleteJobTitle(id) {
     return api('/api/job-titles/' + encodeURIComponent(id), { method: 'DELETE', body: {} });
   }
+  async function payouts(merchantId) {
+    const r = await api('/api/payouts' + (merchantId ? '?merchantId=' + encodeURIComponent(merchantId) : ''));
+    return r.payouts || [];
+  }
+  async function createPayout(data) {
+    return api('/api/payouts', { method: 'POST', body: data });
+  }
+  async function reversePayout(id, note) {
+    return api('/api/payouts/' + encodeURIComponent(id) + '/reverse', { method: 'POST', body: { note } });
+  }
   async function handovers() {
     const r = await api('/api/handovers');
     return r.handovers || [];
@@ -278,6 +288,7 @@
     merchantRates, merchantCreateShipment, pickups, createPickup, setPickupStatus,
     statement, moneySummary, courierCash, reportHandover, createHandover, confirmHandover,
     users, createUser, updateUser, setUserPin, handovers,
-    jobTitles, createJobTitle, updateJobTitle, deleteJobTitle
+    jobTitles, createJobTitle, updateJobTitle, deleteJobTitle,
+    payouts, createPayout, reversePayout
   };
 })();
