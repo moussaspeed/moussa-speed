@@ -107,6 +107,7 @@
     { id: 'labels', label: 'البوليصات والباركود', icon: 'barcode', href: '#/labels' },
     { group: 'الإدارة' },
     { id: 'couriers', label: 'المناديب', icon: 'users', href: '#/couriers' },
+    { id: 'users', label: 'المستخدمون', icon: 'settings', href: '#/users' },
     { id: 'rates', label: 'أسعار الشحن', icon: 'tag', href: '#/rates' },
     { group: 'الفلوس' },
     { id: 'money', label: 'الفلوس والتحصيل', icon: 'money', href: '#/money' },
@@ -278,6 +279,7 @@
     else if (route === 'couriers') view = window.MS_ADMIN.couriers();
     else if (route === 'rates') view = window.MS_ADMIN.rates();
     else if (route === 'audit') view = window.MS_ADMIN.audit();
+    else if (route === 'users') view = window.MS_USERS.users();
     else if (route === 'money') view = window.MS_MONEY.moneyScreen();
     else if (route === 'pickups') view = window.MS_MONEY.pickupsAdmin();
     else if (route === 'statement' && id) view = window.MS_MONEY.statement(id, { admin: true });
