@@ -21,6 +21,23 @@
   }
 
   /* ==================== كشف الحساب ==================== */
+  function payoutBlock(data) {
+    const list = data.payouts || [];
+    const rows = list.length ? list.map((p) =>
+      '<tr><td class="mono">' + U.ds(p.at) + '</td>' +
+      '<td>' + U.esc(p.method) + (p.isReversal ? ' <span class="pill returned"><i></i>قيد عكسي</span>' : '') + '</td>' +
+      '<td class="num" style="font-weight:700;color:' + (p.isReversal ? 'var(--red)' : 'var(--gold)') + '">' +
+      (p.isReversal ? '−' : '') + U.money(p.amount) + '</td>' +
+      '<td>' + U.esc(p.note || '—') + '</td>' +
+      '<td>' + U.esc(p.byName || '—') + '</td></tr>').join('')
+      : '<tr><td colspan="5" style="text-align:center;color:var(--dim);padding:20px">مفيش دفعات في الفترة دي</td></tr>';
+    return '<div class="card" style="margin-top:12px"><div class="card-head"><h3 class="card-title">الدفعات للتاجر</h3>' +
+      '<span class="card-hint">المبالغ اللي اتدفعت للتاجر في الفترة</span></div>' +
+      '<div class="tbl-wrap" style="max-height:240px"><table class="tbl"><thead><tr>' +
+      '<th>التاريخ</th><th>طريقة الدفع</th><th>المبلغ</th><th>ملاحظة</th><th>سجّلها</th></tr></thead>' +
+      '<tbody>' + rows + '</tbody></table></div></div>';
+  }
+
   function statement(merchantId, opts) {
     const o = opts || {};
     const isAdmin = o.admin;
@@ -77,6 +94,7 @@
             kpi('عدد الشحنات', U.nfmt(t.count), U.nfmt(t.delivered) + ' مسلّمة · ' + U.nfmt(t.returned) + ' مرتجع', 'box') +
             kpi('رسوم الشحن', U.money(t.fees), 'مستحقة على التاجر', 'tag') +
             kpi('تحصيلات لصالحه', U.money(t.collected), U.money(t.pending) + ' لسه متحصّلتش', 'money') +
+            kpi('مدفوع للتاجر', U.money(t.paidOut || 0), 'دفعات مسجّلة في الفترة', 'download') +
             kpi('الصافي', U.money(Math.abs(t.net)), netLabel, 'chart', netCls) +
             '</div>' +
             '<div class="card"><div class="card-head"><h3 class="card-title">الشحنات في الفترة</h3>' +
@@ -89,7 +107,8 @@
             '<span>رسوم: <b>' + U.money(t.fees) + '</b></span>' +
             '<span>تحصيل: <b>' + U.money(t.collected) + '</b></span>' +
             '<span class="net">الصافي: <b>' + U.money(Math.abs(t.net)) + '</b></span></div></div>' +
-            '<div class="stmt-note">الصافي = التحصيلات اللي الشركة حصّلتها لصالح التاجر ناقص رسوم الشحن. ' +
+            payoutBlock(data) +
+            '<div class="stmt-note">الصافي = التحصيلات اللي الشركة حصّلتها لصالح التاجر ناقص رسوم الشحن ناقص الدفعات اللي اتدفعت له. ' +
             'رصيد الحساب من أول التعامل: <b>' + U.money(Math.abs(data.allTime.net)) + '</b> ' +
             (data.allTime.net >= 0 ? 'لصالح التاجر' : 'لصالح الشركة') + '.</div>';
         }
@@ -116,6 +135,58 @@
   }
 
   /* ==================== الفلوس والتحصيل (إدارة) ==================== */
+  function payoutModal(m, reload) {
+    const methods = ['نقدي', 'تحويل بنكي', 'محفظة إلكترونية', 'شيك'];
+    const body = '<div style="font-size:12.5px;color:var(--muted);line-height:1.8;margin-bottom:10px">' +
+      'دفعة لـ <b style="color:var(--fg)">' + U.esc(m.name) + '</b>. المستحق دلوقتي: <b style="color:var(--gold)">' +
+      U.money(m.net) + '</b>.</div>' +
+      '<div class="grid g-2" style="gap:10px">' +
+      '<div><div style="font-size:11.5px;color:var(--muted);margin-bottom:5px">المبلغ</div>' +
+      '<input class="inp" id="poAmount" type="number" min="1" step="1" style="width:100%"></div>' +
+      '<div><div style="font-size:11.5px;color:var(--muted);margin-bottom:5px">التاريخ</div>' +
+      '<input class="inp" id="poDate" type="date" value="' + today() + '" style="width:100%"></div></div>' +
+      '<div style="margin-top:10px"><div style="font-size:11.5px;color:var(--muted);margin-bottom:5px">طريقة الدفع</div>' +
+      '<select class="inp" id="poMethod" style="width:100%">' +
+      methods.map((x) => '<option value="' + U.esc(x) + '">' + U.esc(x) + '</option>').join('') + '</select></div>' +
+      '<div style="margin-top:10px"><div style="font-size:11.5px;color:var(--muted);margin-bottom:5px">ملاحظة (اختياري)</div>' +
+      '<input class="inp" id="poNote" style="width:100%"></div>' +
+      '<div id="poErr" style="display:none;color:#F87171;font-size:12px;margin-top:8px"></div>';
+
+    U.modal('دفعة لتاجر — ' + m.name, body,
+      '<button class="btn" id="poCancel">إلغاء</button><button class="btn btn-primary" id="poSave">تسجيل الدفعة</button>',
+      (scrim, close) => {
+        const err = scrim.querySelector('#poErr');
+        const send = async (allowOver) => {
+          const payload = {
+            merchantId: m.id,
+            amount: Number(scrim.querySelector('#poAmount').value) || 0,
+            method: scrim.querySelector('#poMethod').value,
+            date: scrim.querySelector('#poDate').value,
+            note: scrim.querySelector('#poNote').value.trim()
+          };
+          if (allowOver) payload.allowOver = true;
+          try {
+            const r = await S.createPayout(payload);
+            close();
+            U.toast('تم تسجيل دفعة ' + U.money(r.payout.amount));
+            reload();
+          } catch (e) {
+            err.style.display = 'block';
+            if (e.code === 'EXCEEDS_BALANCE') {
+              err.innerHTML = U.esc(e.message) +
+                ' <button class="btn btn-sm" id="poOver" style="margin-inline-start:6px">ادفع زيادة رغم كده</button>';
+              const b = err.querySelector('#poOver');
+              if (b) b.addEventListener('click', () => send(true));
+              return;
+            }
+            err.textContent = e.message || 'تعذّر تسجيل الدفعة';
+          }
+        };
+        scrim.querySelector('#poCancel').addEventListener('click', close);
+        scrim.querySelector('#poSave').addEventListener('click', () => send(false));
+      });
+  }
+
   function moneyScreen() {
     const html = '<div class="page-head"><div><h1 class="page-title">الفلوس والتحصيل</h1>' +
       '<div class="page-sub">النقد اللي مع المناديب، مستحقات التجار، وصافي اليوم</div></div>' +
@@ -150,9 +221,22 @@
             '<div style="font-size:11px;color:var(--dim)">' + U.nfmt(m.shipments) + ' شحنة</div></td>' +
             '<td class="num">' + U.money(m.fees) + '</td>' +
             '<td class="num">' + U.money(m.collected) + '</td>' +
+            '<td class="num" style="color:var(--muted)">' + U.money(m.paidOut || 0) + '</td>' +
             '<td class="num" style="font-weight:800;color:' + (m.net >= 0 ? 'var(--green)' : 'var(--red)') + '">' +
             U.money(Math.abs(m.net)) + '<small style="color:var(--dim);font-weight:600"> ' + (m.net >= 0 ? 'له' : 'عليه') + '</small></td>' +
-            '<td class="ta-end"><a class="btn btn-sm" href="#/statement/' + m.id + '">كشف حساب</a></td></tr>').join('');
+            '<td class="ta-end" style="white-space:nowrap"><button class="btn btn-sm btn-primary" data-pay="' + U.esc(m.id) + '">دفعة</button> ' +
+            '<a class="btn btn-sm" href="#/statement/' + m.id + '">كشف حساب</a></td></tr>').join('');
+
+          const poRows = (data.payouts || []).length ? data.payouts.map((p) =>
+            '<tr><td class="mono">' + U.ds(p.at) + '</td>' +
+            '<td>' + U.esc(p.merchantName || p.merchantId) + '</td>' +
+            '<td class="num" style="font-weight:700;color:' + (p.isReversal ? 'var(--red)' : 'var(--gold)') + '">' +
+            (p.isReversal ? '−' : '') + U.money(p.amount) + '</td>' +
+            '<td>' + U.esc(p.method) + '</td>' +
+            '<td>' + U.esc(p.byName || '—') + '</td>' +
+            '<td class="ta-end">' + (p.isReversal ? '<span class="pill returned"><i></i>عكسي</span>'
+              : '<button class="btn btn-sm" data-rev="' + U.esc(p.id) + '">قيد عكسي</button>') + '</td></tr>').join('')
+            : '<tr><td colspan="6" style="text-align:center;color:var(--dim);padding:22px">مفيش دفعات مسجّلة</td></tr>';
 
           const ho = data.handovers.length ? data.handovers.map((h) =>
             '<tr><td class="mono">' + U.dt(h.reportedAt) + '</td>' +
@@ -183,13 +267,18 @@
             '<div class="card"><div class="card-head"><h3 class="card-title">مستحقات التجار</h3>' +
             '<span class="card-hint">تحصيلات ناقص رسوم</span></div>' +
             '<div class="tbl-wrap" style="max-height:270px"><table class="tbl"><thead><tr>' +
-            '<th>التاجر</th><th>رسوم</th><th>محصّل</th><th>الصافي</th><th></th></tr></thead>' +
+            '<th>التاجر</th><th>رسوم</th><th>محصّل</th><th>مدفوع</th><th>الصافي</th><th></th></tr></thead>' +
             '<tbody>' + merchantRows + '</tbody></table></div></div></div>' +
             '<div class="card"><div class="card-head"><h3 class="card-title">تسليمات النقدية</h3>' +
             '<span class="card-hint">المندوب بيسجّل، والإدارة بتأكّد</span></div>' +
             '<div class="tbl-wrap" style="max-height:210px"><table class="tbl"><thead><tr>' +
             '<th>الوقت</th><th>المندوب</th><th>المبلغ</th><th>الحالة</th><th>سجّلها</th><th></th></tr></thead>' +
-            '<tbody>' + ho + '</tbody></table></div></div>';
+            '<tbody>' + ho + '</tbody></table></div></div>' +
+            '<div class="card" style="margin-top:12px"><div class="card-head"><h3 class="card-title">دفعات التجار</h3>' +
+            '<span class="card-hint">كل دفعة بتتسجل مرة واحدة، والغلط بيتصلّح بقيد عكسي</span></div>' +
+            '<div class="tbl-wrap" style="max-height:240px"><table class="tbl"><thead><tr>' +
+            '<th>التاريخ</th><th>التاجر</th><th>المبلغ</th><th>طريقة الدفع</th><th>سجّلها</th><th></th></tr></thead>' +
+            '<tbody>' + poRows + '</tbody></table></div></div>';
 
           body.querySelectorAll('[data-handover]').forEach((b) => b.addEventListener('click', async () => {
             const c = data.couriers.find((x) => x.id === b.dataset.handover);
@@ -210,6 +299,32 @@
               });
           }));
 
+          body.querySelectorAll('[data-pay]').forEach((b) => b.addEventListener('click', () => {
+            const m = data.merchants.find((x) => x.id === b.dataset.pay);
+            payoutModal(m, load);
+          }));
+          body.querySelectorAll('[data-rev]').forEach((b) => b.addEventListener('click', () => {
+            const p = (data.payouts || []).find((x) => x.id === b.dataset.rev);
+            U.modal('قيد عكسي',
+              '<div style="font-size:12.5px;color:var(--muted);line-height:1.9">هيتسجل قيد عكسي بمبلغ <b style="color:var(--fg)">' +
+              U.money(p.amount) + '</b> لـ <b style="color:var(--fg)">' + U.esc(p.merchantName || '') + '</b>، ' +
+              'فالمستحق يرجع زي ما كان. الدفعة الأصلية مش بتتمسح — التاريخ بيفضل زي ما هو.</div>' +
+              '<div style="margin-top:10px"><div style="font-size:11.5px;color:var(--muted);margin-bottom:5px">سبب الإلغاء</div>' +
+              '<input class="inp" id="revNote" value="إلغاء دفعة بالخطأ" style="width:100%"></div>',
+              '<button class="btn" id="rvCancel">إلغاء</button><button class="btn btn-primary" id="rvOk">تسجيل القيد العكسي</button>',
+              (scrim, done) => {
+                scrim.querySelector('#rvCancel').addEventListener('click', done);
+                scrim.querySelector('#rvOk').addEventListener('click', async () => {
+                  const note = scrim.querySelector('#revNote').value.trim();
+                  done();
+                  try {
+                    await S.reversePayout(p.id, note);
+                    U.toast('تم تسجيل القيد العكسي');
+                    load();
+                  } catch (e) { U.toast(e.message || 'تعذّر التسجيل', 'warn'); }
+                });
+              });
+          }));
           body.querySelectorAll('[data-confirm]').forEach((b) => b.addEventListener('click', async () => {
             b.disabled = true;
             try {
@@ -305,5 +420,66 @@
     };
   }
 
-  window.MS_MONEY = { statement, moneyScreen, pickupsAdmin, kpi, PICKUP_LABEL, PICKUP_PILL };
+
+  /* ---------- استلام النقدية من المناديب (المكتب: إدارة وموظفين) ---------- */
+  function handoversScreen() {
+    const html = '<div class="page-head"><div><h1 class="page-title">استلام النقدية</h1>' +
+      '<div class="page-sub">المندوب بيسجّل إنه سلّم المبلغ، وأنت بتأكّد الاستلام — الرصيد بينزل بس بعد التأكيد</div></div>' +
+      '<div class="actions"><button class="btn" id="hoRefresh">' + U.icon('undo') + 'تحديث</button></div></div>' +
+      '<div id="hoBody"><div class="empty" style="padding:40px">بنجيب التسليمات…</div></div>';
+
+    return {
+      nav: 'handovers', crumb: 'استلام النقدية', html,
+      bind(root) {
+        const body = root.querySelector('#hoBody');
+        async function load() {
+          try {
+            const rows = await S.handovers();
+            if (!rows.length) {
+              body.innerHTML = '<div class="card"><div class="card-body" style="text-align:center;color:var(--dim);padding:34px">' +
+                'مفيش تسليمات لسه. المندوب بيسجّل التسليم من بوابة المندوب، وهتلاقيه هنا.</div></div>';
+              return;
+            }
+            const trs = rows.map((h) =>
+              '<tr><td class="mono">' + U.dt(h.reportedAt) + '</td>' +
+              '<td style="font-weight:600">' + U.esc(h.courierName || h.courierId) + '</td>' +
+              '<td class="num" style="font-weight:800;color:var(--gold)">' + U.money(h.amount) + '</td>' +
+              '<td>' + (h.status === 'confirmed'
+                ? '<span class="pill delivered"><i></i>متأكد</span>'
+                : '<span class="pill postponed"><i></i>معلّق</span>') + '</td>' +
+              '<td>' + U.esc(h.reportedByName || '—') + '</td>' +
+              '<td class="td-muted" style="font-size:11.5px">' + (h.status === 'confirmed' ? U.esc(h.confirmedByName || '') : '') + '</td>' +
+              '<td class="ta-end">' + (h.status === 'confirmed'
+                ? '<span style="color:var(--dim);font-size:11px">تم</span>'
+                : '<button class="btn btn-sm btn-primary" data-confirm="' + h.id + '">تأكيد الاستلام</button>') + '</td></tr>').join('');
+
+            body.innerHTML = '<div class="card"><div class="card-head"><h3 class="card-title">تسليمات النقدية</h3>' +
+              '<span class="spacer"></span><span class="pill plain">' + rows.length + ' تسليم</span></div>' +
+              '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>الوقت</th><th>المندوب</th><th>المبلغ</th>' +
+              '<th>الحالة</th><th>سجّلها</th><th>أكّدها</th><th></th></tr></thead><tbody>' + trs + '</tbody></table></div></div>';
+
+            body.querySelectorAll('[data-confirm]').forEach((b) => b.addEventListener('click', async () => {
+              b.disabled = true;
+              try {
+                await S.confirmHandover(b.dataset.confirm);
+                U.toast('تم تأكيد استلام النقدية');
+                load();
+              } catch (e) {
+                b.disabled = false;
+                U.toast(e.message || 'تعذّر التأكيد', 'warn');
+              }
+            }));
+          } catch (e) {
+            body.innerHTML = '<div class="card"><div class="card-body" style="color:var(--red)">' +
+              U.esc(e.message || 'تعذّر التحميل') + '</div></div>';
+          }
+        }
+        load();
+        const rb = root.querySelector('#hoRefresh');
+        if (rb) rb.addEventListener('click', load);
+      }
+    };
+  }
+
+  window.MS_MONEY = { statement, moneyScreen, pickupsAdmin, handoversScreen, kpi, PICKUP_LABEL, PICKUP_PILL };
 })();
