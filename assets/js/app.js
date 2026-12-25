@@ -64,7 +64,10 @@
     chart: '<path d="M3 3v18h18"/><path d="m7 14 3-4 3 3 4-6"/>',
     arrowUpRight: '<path d="M7 17 17 7M9 7h8v8"/>',
     settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-2.9 1.2V21a2 2 0 1 1-4 0v-.1A1.7 1.7 0 0 0 7 19.4a1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1A1.7 1.7 0 0 0 3 14a1.7 1.7 0 0 0-1.6-1H1a2 2 0 1 1 0-4h.1A1.7 1.7 0 0 0 3 7a1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1A1.7 1.7 0 0 0 7 3a1.7 1.7 0 0 0 1-1.6V1a2 2 0 1 1 4 0v.1A1.7 1.7 0 0 0 14 3a1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1A1.7 1.7 0 0 0 21 7v.1a1.7 1.7 0 0 0 1.6 1H23a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
-    speed: '<g transform="skewX(-13) translate(2 0)"><path d="M4 19V6.5L11 13l7-6.5V19"/></g>',
+    /* العلامة الأصلية من حزمة الهوية: M مائل بخط واحد */
+    speed: '<g transform="translate(3.2 4.4) scale(0.1468) translate(19.5 0)"><g transform="skewX(-11)">' +
+      '<path d="M 13,100 L 13,6 L 50,74 L 87,6 L 87,100" fill="none" stroke="currentColor" stroke-width="26" ' +
+      'stroke-linejoin="miter" stroke-miterlimit="30"/></g></g>',
     list: '<path d="M8 6h13M8 12h13M8 18h13"/><circle cx="3.5" cy="6" r="1.2"/><circle cx="3.5" cy="12" r="1.2"/><circle cx="3.5" cy="18" r="1.2"/>',
     logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5M21 12H9"/>'
   };
@@ -168,10 +171,8 @@
   }
 
   function brandBlock(size) {
-    return '<div class="brand-mark">' + icon('speed') + '</div>' +
-      '<div><div class="brand-name">موسى سبيد</div>' +
-      '<div class="brand-latin">MOUSSA SPEED</div>' +
-      (size === 'full' ? '<div class="brand-sub">نظام إدارة الشحنات</div>' : '') + '</div>';
+    return '<img class="brand-logo" src="assets/icons/logo-reversed.svg" alt="موسى سبيد — MOUSSA SPEED">' +
+      (size === 'full' ? '<div class="brand-sub">نظام إدارة الشحنات</div>' : '');
   }
 
   function sidebar(active, nav) {
