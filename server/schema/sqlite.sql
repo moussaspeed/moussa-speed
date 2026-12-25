@@ -56,6 +56,14 @@ CREATE TABLE IF NOT EXISTS audit_log (
 CREATE INDEX IF NOT EXISTS ix_audit_at ON audit_log(at);
 
 
+CREATE TABLE IF NOT EXISTS payouts (
+  id TEXT PRIMARY KEY, merchant_id TEXT NOT NULL,
+  amount INTEGER NOT NULL, method TEXT NOT NULL, note TEXT,
+  at TEXT NOT NULL, created_by TEXT, created_by_name TEXT,
+  reverses_id TEXT, created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_payouts_merchant ON payouts(merchant_id, at);
+
 CREATE TABLE IF NOT EXISTS merchant_rates (
   merchant_id TEXT NOT NULL, governorate TEXT NOT NULL, fee INTEGER NOT NULL,
   PRIMARY KEY (merchant_id, governorate)
