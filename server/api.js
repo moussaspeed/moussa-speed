@@ -610,6 +610,104 @@ function periodBounds(query) {
   };
 }
 
+/* ---------- دفعات التجار ---------- */
+const PAYOUT_METHODS = ['نقدي', 'تحويل بنكي', 'محفظة إلكترونية', 'شيك'];
+
+function payoutJson(r) {
+  return {
+    id: r.id, merchantId: r.merchant_id, amount: Number(r.amount), method: r.method,
+    note: r.note || '', at: r.at, byName: r.created_by_name || null,
+    reversesId: r.reverses_id || null, isReversal: !!r.reverses_id
+  };
+}
+
+/* صافي المستحق للتاجر = المحصّل - الرسوم - الدفعات (والقيد العكسي بيرجّعها) */
+async function merchantBalance(repo, merchantId) {
+  const ship = await repo.get(`SELECT
+      COALESCE(SUM(fee),0) AS fees,
+      COALESCE(SUM(CASE WHEN cod_collected = 1 THEN cod ELSE 0 END),0) AS collected
+    FROM shipments WHERE merchant_id = ?`, [merchantId]);
+  const paid = await repo.get(`SELECT
+      COALESCE(SUM(CASE WHEN reverses_id IS NULL THEN amount ELSE -amount END),0) AS net
+    FROM payouts WHERE merchant_id = ?`, [merchantId]);
+  const collected = Number(ship.collected);
+  const fees = Number(ship.fees);
+  const paidOut = Number(paid.net);
+  return { collected, fees, paidOut, balance: collected - fees - paidOut };
+}
+
+async function createPayout(ctx) {
+  const { repo, user, body, ip } = ctx;
+  requirePerm(user, 'money.view');
+  const b = body || {};
+  const merchantId = str(b.merchantId, 1, 20, 'التاجر');
+  const m = await repo.get('SELECT id, name FROM merchants WHERE id = ?', [merchantId]);
+  if (!m) throw notFound('التاجر غير موجود');
+  const amount = int(b.amount, 1, 100000000, 'المبلغ');
+  const method = str(b.method, 2, 30, 'طريقة الدفع');
+  if (PAYOUT_METHODS.indexOf(method) < 0) throw bad('طريقة الدفع غير معروفة');
+  const note = str(b.note || '', 0, 200, 'ملاحظة');
+  const at = b.date && TZ.validDate(String(b.date)) ? String(b.date) + 'T12:00:00.000Z' : new Date().toISOString();
+
+  const bal = await merchantBalance(repo, merchantId);
+  if (amount > bal.balance && !b.allowOver) {
+    throw conflict('EXCEEDS_BALANCE', 'المبلغ أكبر من المستحق (' + bal.balance + ' ج.م). راجع الرقم أو أكّد إنك عايز تدفع زيادة.');
+  }
+
+  const id = newId('PO');
+  const now = new Date().toISOString();
+  await repo.tx(async (t) => {
+    await t.run(`INSERT INTO payouts (id, merchant_id, amount, method, note, at, created_by, created_by_name, reverses_id, created_at)
+      VALUES (?,?,?,?,?,?,?,?,NULL,?)`,
+      [id, merchantId, amount, method, note, at, user.id, user.name, now]);
+    await A.logAudit(t, {
+      user_id: user.id, user_name: user.name, role: user.role, action: 'payout_recorded',
+      entity: 'merchant', entity_id: merchantId, to_value: String(amount), ip,
+      detail: { payoutId: id, merchant: m.name, method, note, date: at }
+    });
+  });
+  const row = await repo.get('SELECT * FROM payouts WHERE id = ?', [id]);
+  return { status: 201, body: { payout: payoutJson(row), balance: await merchantBalance(repo, merchantId) } };
+}
+
+async function reversePayout(ctx) {
+  const { repo, user, params, body, ip } = ctx;
+  requirePerm(user, 'money.view');
+  const row = await repo.get('SELECT * FROM payouts WHERE id = ?', [params.id]);
+  if (!row) throw notFound('الدفعة غير موجودة');
+  if (row.reverses_id) throw conflict('IS_REVERSAL', 'القيد ده عكسي بنفسه — مينفعش يتعكس تاني.');
+  const done = await repo.get('SELECT id FROM payouts WHERE reverses_id = ?', [row.id]);
+  if (done) throw conflict('ALREADY_REVERSED', 'الدفعة دي اتلغت بقيد عكسي قبل كده.');
+  const note = str((body || {}).note || 'إلغاء دفعة بالخطأ', 2, 200, 'سبب الإلغاء');
+  const id = newId('PO');
+  const now = new Date().toISOString();
+  await repo.tx(async (t) => {
+    await t.run(`INSERT INTO payouts (id, merchant_id, amount, method, note, at, created_by, created_by_name, reverses_id, created_at)
+      VALUES (?,?,?,?,?,?,?,?,?,?)`,
+      [id, row.merchant_id, Number(row.amount), 'قيد عكسي', note, now, user.id, user.name, row.id, now]);
+    await A.logAudit(t, {
+      user_id: user.id, user_name: user.name, role: user.role, action: 'payout_reversed',
+      entity: 'merchant', entity_id: row.merchant_id, from_value: String(row.amount), to_value: '0', ip,
+      detail: { payoutId: row.id, reversalId: id, reason: note }
+    });
+  });
+  const fresh = await repo.get('SELECT * FROM payouts WHERE id = ?', [id]);
+  return { status: 200, body: { payout: payoutJson(fresh), balance: await merchantBalance(repo, row.merchant_id) } };
+}
+
+async function listPayouts(ctx) {
+  const { repo, user, query } = ctx;
+  requirePerm(user, 'money.view');
+  const merchantId = String(query.merchantId || '').trim();
+  const rows = merchantId
+    ? await repo.all('SELECT * FROM payouts WHERE merchant_id = ? ORDER BY at DESC, created_at DESC LIMIT 200', [merchantId])
+    : await repo.all('SELECT p.*, m.name AS merchant_name FROM payouts p LEFT JOIN merchants m ON m.id = p.merchant_id ORDER BY p.at DESC, p.created_at DESC LIMIT 200');
+  return {
+    status: 200,
+    body: { payouts: rows.map((r) => Object.assign(payoutJson(r), { merchantName: r.merchant_name || null })) }
+  };
+}
+
 async function statementData(repo, merchantId, query) {
   const merchant = await repo.get('SELECT id, name, phone FROM merchants WHERE id = ?', [merchantId]);
   if (!merchant) throw notFound('التاجر غير موجود');
@@ -618,6 +716,8 @@ async function statementData(repo, merchantId, query) {
     'SELECT * FROM shipments WHERE merchant_id = ? AND created_at >= ? AND created_at <= ? ORDER BY created_at',
     [merchantId, fromIso, toIso]);
   const all = await repo.all('SELECT cod, fee, cod_collected, status FROM shipments WHERE merchant_id = ?', [merchantId]);
+  const payoutRows = await repo.all('SELECT * FROM payouts WHERE merchant_id = ? AND at >= ? AND at <= ? ORDER BY at', [merchantId, fromIso, toIso]);
+  const paidInPeriod = payoutRows.reduce((a, p) => a + (p.reverses_id ? -Number(p.amount) : Number(p.amount)), 0);
 
   const sum = (list, fn) => list.reduce((a, s) => a + fn(s), 0);
   const totals = {
@@ -628,12 +728,15 @@ async function statementData(repo, merchantId, query) {
     returned: rows.filter((s) => s.status === 'returned').length,
     delivered: rows.filter((s) => s.status === 'delivered').length
   };
-  totals.net = totals.collected - totals.fees;
+  totals.paidOut = paidInPeriod;
+  totals.net = totals.collected - totals.fees - totals.paidOut;
   const allTime = {
     fees: sum(all, (s) => Number(s.fee)),
     collected: sum(all, (s) => (Number(s.cod_collected) ? Number(s.cod) : 0))
   };
-  allTime.net = allTime.collected - allTime.fees;
+  const bal = await merchantBalance(repo, merchantId);
+  allTime.paidOut = bal.paidOut;
+  allTime.net = bal.balance;
 
   return {
     merchant,
@@ -642,7 +745,8 @@ async function statementData(repo, merchantId, query) {
       id: r.id, createdAt: r.created_at, customerName: r.customer_name, governorate: r.governorate,
       status: r.status, fee: Number(r.fee), cod: Number(r.cod), codCollected: !!Number(r.cod_collected)
     })),
-    totals, allTime
+    totals, allTime,
+    payouts: payoutRows.map(payoutJson)
   };
 }
 
@@ -805,10 +909,11 @@ async function moneySummary(ctx) {
         COALESCE(SUM(CASE WHEN cod_collected = 1 THEN cod ELSE 0 END),0) AS collected,
         COALESCE(SUM(CASE WHEN cod_collected = 0 AND status <> 'returned' THEN cod ELSE 0 END),0) AS pending
       FROM shipments WHERE merchant_id = ?`, [m.id]);
+    const bal = await merchantBalance(repo, m.id);
     merchantRows.push({
       id: m.id, name: m.name, phone: m.phone,
       shipments: Number(r.n), fees: Number(r.fees), collected: Number(r.collected),
-      pending: Number(r.pending), net: Number(r.collected) - Number(r.fees)
+      pending: Number(r.pending), paidOut: bal.paidOut, net: bal.balance
     });
   }
 
@@ -837,11 +942,16 @@ async function moneySummary(ctx) {
   const handovers = await repo.all(`SELECT h.*, c.name AS courier_name FROM handovers h
     LEFT JOIN couriers c ON c.id = h.courier_id ORDER BY h.reported_at DESC LIMIT 40`);
 
+  const recentPayouts = await repo.all(`SELECT p.*, m.name AS merchant_name FROM payouts p
+    LEFT JOIN merchants m ON m.id = p.merchant_id ORDER BY p.at DESC, p.created_at DESC LIMIT 30`);
+
   return {
     status: 200,
     body: {
       today, couriers: courierRows, merchants: merchantRows, totals,
-      handovers: handovers.map((h) => Object.assign(handoverJson(h), { courierName: h.courier_name }))
+      handovers: handovers.map((h) => Object.assign(handoverJson(h), { courierName: h.courier_name })),
+      payouts: recentPayouts.map((p) => Object.assign(payoutJson(p), { merchantName: p.merchant_name })),
+      payoutMethods: PAYOUT_METHODS
     }
   };
 }
@@ -1172,5 +1282,6 @@ module.exports = {
   merchantRatesEndpoint, merchantCreateShipment, createPickup, listPickups, updatePickup,
   statement, courierCash, createHandover, confirmHandover, moneySummary,
   listUsers, createUser, updateUser, setUserPin, listHandovers,
-  listJobTitles, createJobTitle, updateJobTitle, deleteJobTitle, ensureDefaults
+  listJobTitles, createJobTitle, updateJobTitle, deleteJobTitle, ensureDefaults,
+  createPayout, reversePayout, listPayouts
 };
