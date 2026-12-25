@@ -114,7 +114,8 @@ function publicUser(u) {
     id: u.id, role: u.role, name: u.name,
     phone: u.phone || null,
     courierId: u.courier_id || null,
-    merchantId: u.merchant_id || null
+    merchantId: u.merchant_id || null,
+    jobTitleId: u.job_title_id || null
   };
 }
 
