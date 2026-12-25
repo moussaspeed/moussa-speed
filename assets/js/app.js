@@ -262,7 +262,30 @@
 
   /* ---------- التوجيه ---------- */
   const ui = { q: '', page: 1, perPage: 11, selected: new Set(), filters: {}, chartDays: 14 };
-  window.MS = { ui, toast, modal, icon, esc, money, cnt, nfmt, d, t, ds, dt, dayKey, render };
+  /* طبع مستند لوحده: بيتحط في ورقة مستقلة، والباقي كله بيتخفي وقت الطباعة */
+  function printDoc(innerHtml, pageCss) {
+    const host = document.createElement('div');
+    host.className = 'print-area print-doc';
+    host.innerHTML = innerHtml;
+    document.body.appendChild(host);
+    document.body.classList.add('printing-doc');
+    let pageEl = null;
+    if (pageCss) {
+      pageEl = document.createElement('style');
+      pageEl.textContent = pageCss;
+      document.head.appendChild(pageEl);
+    }
+    const done = () => {
+      document.body.classList.remove('printing-doc');
+      if (host.parentNode) host.parentNode.removeChild(host);
+      if (pageEl && pageEl.parentNode) pageEl.parentNode.removeChild(pageEl);
+      window.removeEventListener('afterprint', done);
+    };
+    window.addEventListener('afterprint', done);
+    setTimeout(() => { window.print(); setTimeout(done, 1800); }, 80);
+  }
+
+  window.MS = { ui, toast, modal, icon, esc, money, cnt, nfmt, d, t, ds, dt, dayKey, render, printDoc };
 
   function parse() {
     const h = (location.hash || '#/dashboard').replace(/^#\/?/, '');
