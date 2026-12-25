@@ -4,8 +4,7 @@
   const U = window.MS;
 
   function mark() {
-    return '<div class="auth-mark">' + U.icon('speed') + '</div>' +
-      '<div class="auth-brand"><div class="bn">موسى سبيد</div><div class="bl">MOUSSA SPEED</div></div>';
+    return '<img class="auth-logo" src="assets/icons/logo-reversed.svg" alt="موسى سبيد — MOUSSA SPEED">';
   }
 
   function login() {
