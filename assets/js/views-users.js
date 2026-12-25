@@ -16,7 +16,13 @@
   }
 
   let TITLES = [];
+  let CATALOGUE = [];
   const titleName = (id) => { const t = TITLES.find((x) => x.id === id); return t ? t.name : ''; };
+
+  function permLabel(key) {
+    const p = CATALOGUE.find((x) => x.key === key);
+    return p ? p.label : key;
+  }
 
   function titleSelect(id, label, current) {
     return '<label style="display:block;margin-bottom:10px"><div style="font-size:11.5px;color:var(--muted);margin-bottom:5px">' +
@@ -34,7 +40,11 @@
       '<td><span class="pill ' + (u.role === 'admin' ? 'plain' : u.role === 'courier' ? 'transit' : u.role === 'employee' ? 'review' : 'ready') + '">' +
       ROLE_LABEL[u.role] + '</span></td>' +
       '<td class="td-muted" dir="ltr" style="text-align:end">' + U.esc(loginOf(u)) + '</td>' +
-      '<td>' + ((u.role === 'employee' || u.role === 'admin') ? U.esc(u.jobTitle || '—') : '<span class="td-muted">—</span>') + '</td>' +
+      '<td>' + ((u.role === 'employee' || u.role === 'admin') ? U.esc(u.jobTitle || '—') : '<span class="td-muted">—</span>') +
+      (u.drift && u.drift.length
+        ? ' <span class="pill postponed" title="' + U.esc(u.drift.map((d) => permLabel(d.key) + (d.state === 'added' ? ' +' : ' -')).join('، ')) + '">' +
+          'مختلف (' + u.drift.length + ')</span>'
+        : '') + '</td>' +
       '<td>' + (u.active
         ? '<span class="pill delivered"><i></i>شغّال</span>'
         : '<span class="pill returned"><i></i>موقوف</span>') + '</td>' +
@@ -42,6 +52,7 @@
       '<td style="width:230px"><div style="display:flex;gap:6px;justify-content:flex-end">' +
       '<button class="btn btn-sm" data-act="edit">تعديل</button>' +
       '<button class="btn btn-sm" data-act="pin">الرقم السري</button>' +
+      (u.role === 'employee' ? '<button class="btn btn-sm" data-act="perms">الصلاحيات</button>' : '') +
       (u.role === 'admin' ? '' :
         '<button class="btn btn-sm' + (u.active ? ' btn-danger' : '') + '" data-act="toggle">' +
         (u.active ? 'إيقاف' : 'تفعيل') + '</button>') +
@@ -54,15 +65,16 @@
       '<div class="page-sub">كل الحسابات اللي بتدخل النظام — الإدارة، المناديب، والتجار. كل عملية هنا بتتسجل في سجل الحركات.</div></div>' +
       '<div class="actions"><button class="btn btn-primary" id="newUser">' + U.icon('plus') + 'مستخدم جديد</button></div></div>' +
       '<div class="card"><div class="card-head"><h3 class="card-title">الحسابات</h3><span class="spacer"></span>' +
-      '<button class="btn btn-sm" id="titlesBtn">المسميات الوظيفية</button>' +
+      '<button class="btn btn-sm" id="titlesBtn">الوظائف والصلاحيات</button>' +
       '<span class="pill plain" id="uCount">…</span></div>' +
       '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>الاسم</th><th>النوع</th>' +
       '<th style="text-align:end">بيدخل بـ</th><th>المسمى الوظيفي</th><th>الحالة</th><th>آخر دخول</th><th></th></tr></thead>' +
       '<tbody id="uBody"><tr><td colspan="7" class="td-muted">بنحمّل…</td></tr></tbody></table></div></div>' +
       '<div class="card" style="margin-top:14px"><div class="card-body" style="font-size:12px;color:var(--muted);line-height:1.9">' +
       '<b style="color:var(--gold)">إزاي الحسابات بتشتغل:</b> المندوب بيدخل برقم موبايله والرقم السري. ' +
-      'التاجر بيدخل باسم مستخدم والرقم السري. الموظف بيدخل برقم موبايله، ويقدر يعمل شحنات ويتابع حالتها ويشوف المناديب — ' +
-      'بس ميقدرش يفتح الفلوس ولا يدير المستخدمين. الرقم السري من ٤ لـ ٨ أرقام، وبيتخزن مشفّر — ' +
+      'التاجر بيدخل باسم مستخدم والرقم السري. الموظف بيدخل برقم موبايله، وصلاحياته جاية من وظيفته — ' +
+      'وتقدر تعدّل أي صلاحية لشخص بعينه من زرار «الصلاحيات»، واللي بيختلف عن وظيفته بيظهر جنبه «مختلف». ' +
+      'الرقم السري من ٤ لـ ٨ أرقام، وبيتخزن مشفّر — ' +
       'لو حد نسي رقمه، الإدارة بتعمله رقم جديد من هنا والحساب بيخرج من كل الأجهزة.' +
       '</div></div>';
 
@@ -82,8 +94,9 @@
     const body = root.querySelector('#uBody');
     const count = root.querySelector('#uCount');
     try {
-      const [r, titles] = await Promise.all([S.users(), S.jobTitles()]);
-      TITLES = titles || [];
+      const [r, jt] = await Promise.all([S.users(), S.jobTitles()]);
+      TITLES = jt.titles || [];
+      CATALOGUE = jt.catalogue || [];
       const list = r.users || [];
       count.textContent = list.length + ' حساب';
       body.innerHTML = list.length ? list.map(row).join('') : '<tr><td colspan="7" class="td-muted">مفيش حسابات</td></tr>';
@@ -94,6 +107,7 @@
             const act = b.dataset.act;
             if (act === 'edit') editModal(u);
             else if (act === 'pin') pinModal(u);
+            else if (act === 'perms') permsModal(u);
             else if (act === 'toggle') toggleUser(u);
           });
         });
@@ -224,29 +238,51 @@
     });
   }
 
+  function permCheckboxes(selected) {
+    return '<div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:8px 0 10px">' +
+      CATALOGUE.map((p) =>
+        '<label style="display:flex;gap:7px;align-items:flex-start;font-size:12px;cursor:pointer">' +
+        '<input type="checkbox" data-perm="' + p.key + '"' + (selected.indexOf(p.key) >= 0 ? ' checked' : '') +
+        ' style="margin-top:2px"><span>' + U.esc(p.label) +
+        '<div style="font-size:10.5px;color:var(--dim);line-height:1.5">' + U.esc(p.hint) + '</div></span></label>').join('') +
+      '</div>';
+  }
+
   function titlesModal() {
     const body = '<div style="font-size:12.5px;color:var(--muted);line-height:1.8;margin-bottom:12px">' +
-      'دي المسميات اللي بتختار منها لكل موظف. سمّيها باللي بيستخدمه في الشركة — تقدر تضيف وتعدّل وتحذف.</div>' +
-      '<div id="tList" style="margin-bottom:12px"></div>' +
-      '<div style="display:flex;gap:8px"><input class="inp" id="tNew" placeholder="مسمى جديد" style="flex:1">' +
-      '<button class="btn btn-primary" id="tAdd">إضافة</button></div>' + errBox('tErr2');
+      'كل وظيفة ليها صلاحياتها. علّم اللي الوظيفة دي تقدر تعمله، والتغيير بيسري فورًا على كل اللي شغالين بيها. ' +
+      'تعديل صلاحيات الوظائف لحساب صاحب الشركة بس.</div>' +
+      '<div id="tList"></div>' +
+      '<div class="card" style="margin-top:10px"><div class="card-body" style="padding:12px">' +
+      '<div style="font-size:12px;font-weight:700;margin-bottom:6px">وظيفة جديدة</div>' +
+      '<input class="inp" id="tNew" placeholder="اسم الوظيفة" style="width:100%;margin-bottom:6px">' +
+      permCheckboxes([]) +
+      '<button class="btn btn-primary" id="tAdd">إضافة الوظيفة</button></div></div>' + errBox('tErr2');
     const foot = '<button class="btn" id="tClose">إغلاق</button>';
 
-    U.modal('المسميات الوظيفية', body, foot, (scrim, close) => {
+    U.modal('الوظائف والصلاحيات', body, foot, (scrim, close) => {
       const listEl = scrim.querySelector('#tList');
       const draw = () => {
-        listEl.innerHTML = TITLES.length ? TITLES.map((t) =>
-          '<div style="display:flex;gap:8px;align-items:center;margin-bottom:6px">' +
+        listEl.innerHTML = TITLES.map((t) =>
+          '<div class="card" style="margin-bottom:8px"><div class="card-body" style="padding:12px">' +
+          '<div style="display:flex;gap:8px;align-items:center;margin-bottom:4px">' +
           '<input class="inp" data-tid="' + U.esc(t.id) + '" value="' + U.esc(t.name) + '" style="flex:1">' +
           '<button class="btn btn-sm" data-save="' + U.esc(t.id) + '">حفظ</button>' +
-          '<button class="btn btn-sm btn-danger" data-del="' + U.esc(t.id) + '">حذف</button></div>').join('')
-          : '<div class="td-muted" style="font-size:12px">مفيش مسميات — ضيف واحد تحت.</div>';
+          '<button class="btn btn-sm btn-danger" data-del="' + U.esc(t.id) + '">حذف</button></div>' +
+          '<div style="font-size:11px;color:var(--dim)">' + (t.perms || []).length + ' صلاحية</div>' +
+          permCheckboxes(t.perms || []) +
+          '</div></div>').join('') || '<div class="td-muted" style="font-size:12px">مفيش وظائف</div>';
+
         listEl.querySelectorAll('[data-save]').forEach((b) => b.addEventListener('click', async () => {
-          const inp = listEl.querySelector('[data-tid="' + b.dataset.save + '"]');
+          const id = b.dataset.save;
+          const card = b.closest('.card');
+          const inp = card.querySelector('[data-tid="' + id + '"]');
+          const perms = Array.from(card.querySelectorAll('input[data-perm]')).filter((i) => i.checked).map((i) => i.dataset.perm);
           try {
-            await S.updateJobTitle(b.dataset.save, inp.value.trim());
-            TITLES = await S.jobTitles();
-            U.toast('تم حفظ المسمى');
+            await S.updateJobTitle(id, { name: inp.value.trim(), perms });
+            const jt = await S.jobTitles();
+            TITLES = jt.titles; CATALOGUE = jt.catalogue;
+            U.toast('تم حفظ الوظيفة وصلاحياتها');
             draw();
             U.render();
           } catch (e) { showErr(scrim, 'tErr2', e.message || 'تعذّر الحفظ'); }
@@ -254,8 +290,9 @@
         listEl.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', async () => {
           try {
             await S.deleteJobTitle(b.dataset.del);
-            TITLES = await S.jobTitles();
-            U.toast('تم حذف المسمى');
+            const jt = await S.jobTitles();
+            TITLES = jt.titles; CATALOGUE = jt.catalogue;
+            U.toast('تم حذف الوظيفة');
             draw();
             U.render();
           } catch (e) { showErr(scrim, 'tErr2', e.message || 'تعذّر الحذف'); }
@@ -264,16 +301,67 @@
       draw();
       scrim.querySelector('#tAdd').addEventListener('click', async () => {
         const inp = scrim.querySelector('#tNew');
+        const box = inp.closest('.card');
+        const perms = Array.from(box.querySelectorAll('input[data-perm]')).filter((i) => i.checked).map((i) => i.dataset.perm);
         try {
-          await S.createJobTitle(inp.value.trim());
+          await S.createJobTitle({ name: inp.value.trim(), perms });
           inp.value = '';
-          TITLES = await S.jobTitles();
-          U.toast('تمت إضافة المسمى');
+          box.querySelectorAll('input[data-perm]').forEach((i) => { i.checked = false; });
+          const jt = await S.jobTitles();
+          TITLES = jt.titles; CATALOGUE = jt.catalogue;
+          U.toast('تمت إضافة الوظيفة');
           draw();
           U.render();
         } catch (e) { showErr(scrim, 'tErr2', e.message || 'تعذّر الإضافة'); }
       });
       scrim.querySelector('#tClose').addEventListener('click', close);
+    });
+  }
+
+  /* صلاحيات شخص بعينه: يورّث من وظيفته أو يختلف عنها */
+  function permsModal(u) {
+    const ov = u.permsOverride || {};
+    const rows = CATALOGUE.map((p) => {
+      const base = (u.positionPerms || []).indexOf(p.key) >= 0;
+      const cur = ov[p.key] === true ? '1' : ov[p.key] === false ? '0' : '';
+      return '<tr><td style="font-size:12px">' + U.esc(p.label) +
+        '<div style="font-size:10.5px;color:var(--dim)">' + U.esc(p.hint) + '</div></td>' +
+        '<td style="font-size:11px;color:' + (base ? 'var(--green)' : 'var(--dim)') + '">' + (base ? 'مسموح' : 'ممنوع') + '</td>' +
+        '<td style="width:170px"><select class="sel" data-p="' + p.key + '" style="width:100%">' +
+        '<option value=""' + (cur === '' ? ' selected' : '') + '>زي الوظيفة</option>' +
+        '<option value="1"' + (cur === '1' ? ' selected' : '') + '>مسموح له</option>' +
+        '<option value="0"' + (cur === '0' ? ' selected' : '') + '>ممنوع عليه</option>' +
+        '</select></td></tr>';
+    }).join('');
+
+    const body = '<div style="font-size:12.5px;color:var(--muted);line-height:1.8;margin-bottom:10px">' +
+      'صلاحيات <b style="color:var(--fg)">' + U.esc(u.name) + '</b> على وظيفة «' + U.esc(u.jobTitle || 'بدون') + '». ' +
+      'سيبها «زي الوظيفة» إلا لو عايز تغيّرها له هو بس.</div>' +
+      '<div class="tbl-wrap" style="max-height:380px"><table class="tbl"><thead><tr><th>الصلاحية</th><th>وظيفته</th><th>القرار</th></tr></thead>' +
+      '<tbody>' + rows + '</tbody></table></div>' + errBox('pmErr');
+    const foot = '<button class="btn" id="pmReset">إرجاع لصلاحيات الوظيفة</button>' +
+      '<button class="btn" id="pmCancel">إلغاء</button>' +
+      '<button class="btn btn-primary" id="pmSave">حفظ</button>';
+
+    U.modal('صلاحيات ' + u.name, body, foot, (scrim, close) => {
+      const save = async (override) => {
+        try {
+          await S.updateUser(u.id, { permsOverride: override });
+          close();
+          U.toast('تم حفظ الصلاحيات');
+          U.render();
+        } catch (e) { showErr(scrim, 'pmErr', e.message || 'تعذّر الحفظ'); }
+      };
+      scrim.querySelector('#pmCancel').addEventListener('click', close);
+      scrim.querySelector('#pmReset').addEventListener('click', () => save(null));
+      scrim.querySelector('#pmSave').addEventListener('click', () => {
+        const out = {};
+        scrim.querySelectorAll('select[data-p]').forEach((sel) => {
+          if (sel.value === '1') out[sel.dataset.p] = true;
+          else if (sel.value === '0') out[sel.dataset.p] = false;
+        });
+        save(Object.keys(out).length ? out : null);
+      });
     });
   }
 
