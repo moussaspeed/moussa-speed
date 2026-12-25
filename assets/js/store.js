@@ -226,12 +226,27 @@
     return api('/api/handovers/' + encodeURIComponent(id) + '/confirm', { method: 'POST', body: {} });
   }
 
+  /* ---------- المستخدمون (إدارة فقط) ---------- */
+  async function users() {
+    return api('/api/users');
+  }
+  async function createUser(data) {
+    return api('/api/users', { method: 'POST', body: data });
+  }
+  async function updateUser(id, data) {
+    return api('/api/users/' + encodeURIComponent(id), { method: 'PATCH', body: data });
+  }
+  async function setUserPin(id, pin) {
+    return api('/api/users/' + encodeURIComponent(id) + '/pin', { method: 'POST', body: { pin } });
+  }
+
   window.MS_STORE = {
     STATUS, STATUS_ORDER,
     boot, login, logout, pollChanges,
     get, me, isAdmin, merchantById, courierById, govFee,
     addShipment, setStatus, collect, assignCourier, bulkStatus, setGovFee, audit,
     merchantRates, merchantCreateShipment, pickups, createPickup, setPickupStatus,
-    statement, moneySummary, courierCash, reportHandover, createHandover, confirmHandover
+    statement, moneySummary, courierCash, reportHandover, createHandover, confirmHandover,
+    users, createUser, updateUser, setUserPin
   };
 })();
