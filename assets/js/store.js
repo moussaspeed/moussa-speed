@@ -114,6 +114,15 @@
     const r = await api('/api/changes?since=' + encodeURIComponent(lastSync));
     lastSync = r.serverTime;
     let changed = false;
+    /* لو صلاحياتي اتغيّرت، نعيد تحميل الجلسة عشان القوايم والشاشات تتظبط فورًا */
+    if (Array.isArray(r.perms)) {
+      const mine = (db.me.perms || []).slice().sort().join(',');
+      const theirs = r.perms.slice().sort().join(',');
+      if (mine !== theirs) {
+        await boot();
+        return true;
+      }
+    }
     (r.shipments || []).forEach((s) => {
       const old = db.shipments.find((x) => x.id === s.id);
       if (!old || old.updatedAt !== s.updatedAt || old.status !== s.status || old.codCollected !== s.codCollected) {
@@ -238,14 +247,16 @@
   }
   async function jobTitles() {
     const r = await api('/api/job-titles');
-    return r.titles || [];
+    return { titles: r.titles || [], catalogue: r.catalogue || [] };
   }
-  async function createJobTitle(name) {
-    const r = await api('/api/job-titles', { method: 'POST', body: { name } });
+  async function createJobTitle(data) {
+    const body = typeof data === 'string' ? { name: data } : data;
+    const r = await api('/api/job-titles', { method: 'POST', body });
     return r.title;
   }
-  async function updateJobTitle(id, name) {
-    const r = await api('/api/job-titles/' + encodeURIComponent(id), { method: 'PATCH', body: { name } });
+  async function updateJobTitle(id, data) {
+    const body = typeof data === 'string' ? { name: data } : data;
+    const r = await api('/api/job-titles/' + encodeURIComponent(id), { method: 'PATCH', body });
     return r.title;
   }
   async function deleteJobTitle(id) {
