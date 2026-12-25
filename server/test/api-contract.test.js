@@ -194,6 +194,88 @@ const H = require('./helpers');
     H.check('handovers are audited', auditAll.some((e) => e.action === 'handover_reported') && auditAll.some((e) => e.action === 'handover_confirmed'), null);
     H.check('pickup requests are audited', auditAll.some((e) => e.action === 'pickup_request'), null);
 
+
+    console.log('\n[users admin]');
+    r = await anon.get('/api/users');
+    H.check('anonymous user list is 401', r.status === 401, r);
+    r = await c1.get('/api/users');
+    H.check('courier cannot list users (403)', r.status === 403, r);
+    r = await m1.get('/api/users');
+    H.check('merchant cannot list users (403)', r.status === 403, r);
+    r = await c1.post('/api/users', { role: 'courier', name: 'مزور', phone: '01099990009', pin: '1234' });
+    H.check('courier cannot create users (403)', r.status === 403, r);
+
+    let u = await admin.get('/api/users');
+    H.check('admin lists users (200)', u.status === 200 && Array.isArray(u.body.users) && u.body.users.length >= 17, u.body.users && u.body.users.length);
+    H.check('user list never leaks pin hashes', JSON.stringify(u.body).indexOf('pin_hash') === -1 && JSON.stringify(u.body).indexOf('pinHash') === -1, null);
+
+    const nu = H.client(base);
+    r = await admin.post('/api/users', { role: 'courier', name: 'كريم التجربة', phone: '01099990001', pin: '4321', zone: 'المعادي' });
+    H.check('admin creates a courier (201)', r.status === 201 && r.body.user.role === 'courier' && r.body.user.active === true, r);
+    const newId = r.body.user && r.body.user.id;
+    H.check('new courier gets a fresh courier id', !!(r.body.user && r.body.user.courierId), r.body.user);
+
+    r = await admin.post('/api/users', { role: 'courier', name: 'مكرر', phone: '01099990001', pin: '4321' });
+    H.check('duplicate login is refused (409 LOGIN_TAKEN)', r.status === 409 && r.body.error === 'LOGIN_TAKEN', r);
+    r = await admin.post('/api/users', { role: 'courier', name: 'رقم سري ضعيف', phone: '01099990002', pin: '12' });
+    H.check('short PIN is refused (400)', r.status === 400, r);
+    r = await admin.post('/api/users', { role: 'admin', name: 'مدير تاني', phone: '01099990003', pin: '4321' });
+    H.check('cannot create another admin (400)', r.status === 400, r);
+    r = await admin.post('/api/users', { role: 'courier', name: 'رقم غلط', phone: '12345', pin: '4321' });
+    H.check('bad phone format is refused (400)', r.status === 400, r);
+
+    r = await nu.post('/api/auth/login', { identifier: '01099990001', pin: '4321' });
+    H.check('new courier can log in with the PIN the office set', r.status === 200 && r.body.user.role === 'courier', r);
+    const nuBoot = (await nu.get('/api/bootstrap')).body;
+    H.check('new courier starts with no shipments', nuBoot.shipments.length === 0, nuBoot.shipments.length);
+    r = await nu.get('/api/users');
+    H.check('new courier is refused the user list (403)', r.status === 403, r);
+
+    r = await admin.patch('/api/users/' + newId, { name: 'كريم محمود', phone: '01099990011' });
+    H.check('admin edits name and phone (200)', r.status === 200 && r.body.user.name === 'كريم محمود' && r.body.user.phone === '01099990011', r);
+    r = await nu.post('/api/auth/login', { identifier: '01099990001', pin: '4321' });
+    H.check('old phone stops working after the edit (401)', r.status === 401, r);
+    r = await nu.post('/api/auth/login', { identifier: '01099990011', pin: '4321' });
+    H.check('new phone logs in (200)', r.status === 200, r);
+
+    r = await admin.post('/api/users/' + newId + '/pin', { pin: '8765' });
+    H.check('admin resets the PIN (200)', r.status === 200 && r.body.ok === true, r);
+    r = await nu.get('/api/bootstrap');
+    H.check('PIN reset kills the old session (401)', r.status === 401, r);
+    r = await nu.post('/api/auth/login', { identifier: '01099990011', pin: '4321' });
+    H.check('old PIN stops working (401)', r.status === 401, r);
+    r = await nu.post('/api/auth/login', { identifier: '01099990011', pin: '8765' });
+    H.check('new PIN logs in (200)', r.status === 200, r);
+
+    r = await admin.patch('/api/users/' + newId, { active: false });
+    H.check('admin deactivates the account (200)', r.status === 200 && r.body.user.active === false, r);
+    r = await nu.get('/api/bootstrap');
+    H.check('deactivation ends the live session (401)', r.status === 401, r);
+    r = await nu.post('/api/auth/login', { identifier: '01099990011', pin: '8765' });
+    H.check('deactivated user cannot log in (401)', r.status === 401, r);
+    r = await admin.patch('/api/users/' + newId, { active: true });
+    H.check('admin reactivates the account (200)', r.status === 200 && r.body.user.active === true, r);
+    r = await nu.post('/api/auth/login', { identifier: '01099990011', pin: '8765' });
+    H.check('reactivated user logs in again (200)', r.status === 200, r);
+
+    const meId = (await admin.get('/api/auth/me')).body.user.id;
+    r = await admin.patch('/api/users/' + meId, { active: false });
+    H.check('admin cannot deactivate himself (409)', r.status === 409, r);
+
+    r = await admin.post('/api/users', { role: 'merchant', name: 'متجر التجربة', username: 'testshop', pin: '1122', phone2: '01099990005' });
+    H.check('admin creates a merchant (201)', r.status === 201 && r.body.user.role === 'merchant' && r.body.user.username === 'testshop', r);
+    const nm = H.client(base);
+    r = await nm.post('/api/auth/login', { identifier: 'testshop', pin: '1122' });
+    H.check('new merchant logs in by username (200)', r.status === 200 && r.body.user.merchantId, r);
+    r = await nm.get('/api/users');
+    H.check('merchant is refused the user list (403)', r.status === 403, r);
+
+    const auditUsers = (await admin.get('/api/audit?limit=100')).body.entries;
+    H.check('user creation is audited', auditUsers.some((e) => e.action === 'user_create'), null);
+    H.check('user edits are audited', auditUsers.some((e) => e.action === 'user_update'), null);
+    H.check('PIN changes are audited', auditUsers.some((e) => e.action === 'pin_change'), null);
+    H.check('audit names the office user who did it', auditUsers.filter((e) => e.action === 'user_create').every((e) => e.role === 'admin'), null);
+
     console.log('\n[transport guards]');
     r = await admin.post('/api/shipments/bulk-status', JSON.stringify({ ids: [], status: 'ready' }), { 'content-type': 'text/plain' });
     H.check('non-JSON content type is refused (415)', r.status === 415, r);
