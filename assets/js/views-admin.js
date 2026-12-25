@@ -712,6 +712,7 @@
 
   /* ---------- البوليصة ---------- */
   function labelHtml(s, compact, mini) {
+    if (!s) return '';
     const m = S.merchantById(s.merchantId);
     const c = S.courierById(s.courierId);
     const prepaid = s.payment === 'prepaid';
@@ -738,47 +739,80 @@
 
   function labels() {
     const db = S.get();
-    const id = U.ui.labelId || (db.shipments[0] && db.shipments[0].id);
-    const s = db.shipments.find((x) => x.id === id) || db.shipments[0];
-    const sheet = db.shipments.slice(0, 3);
+    const list = db.shipments || [];
+
+    /* مفيش شحنات خالص: نقولها بوضوح بدل ما الشاشة تفضل فاضية أو تضرب */
+    if (!list.length) {
+      const html = '<div class="page-head"><div><h1 class="page-title">البوليصات والباركود</h1>' +
+        '<div class="page-sub">البوليصة بتتطبع من هنا بعد ما تعمل شحنة</div></div></div>' +
+        '<div class="card"><div class="card-body" style="text-align:center;padding:40px 18px">' +
+        '<div style="font-size:15px;font-weight:800;margin-bottom:6px">مفيش شحنات لسه</div>' +
+        '<div style="font-size:12.5px;color:var(--muted);line-height:1.8;margin-bottom:14px">' +
+        'البوليصة بتطلع من شحنة. اعمل شحنة جديدة الأول، وبعدها هتلاقي بوليصتها هنا جاهزة للطباعة.</div>' +
+        '<a class="btn btn-primary" href="#/new">' + U.icon('plus') + 'شحنة جديدة</a></div></div>';
+      return { nav: 'labels', crumb: 'البوليصات والباركود', html, bind() {} };
+    }
+
+    const id = U.ui.labelId || list[0].id;
+    const s = list.find((x) => x.id === id) || list[0];
+    const sheet = list.slice(0, 6);
 
     const html = '<div class="page-head"><div><h1 class="page-title">البوليصات والباركود</h1>' +
-      '<div class="page-sub">بوليصات جاهزة للطباعة على ورق A5 أو ملصقات لاصقة — الباركود Code 39</div></div>' +
+      '<div class="page-sub">بوليصات جاهزة للطباعة — الباركود Code 39</div></div>' +
       '<div class="actions"><button class="btn btn-primary" id="printNow">' + U.icon('printer') + 'طباعة</button></div></div>' +
       '<div class="grid g-7-5"><div class="card"><div class="card-head"><h3 class="card-title">معاينة البوليصة</h3>' +
       '<span class="spacer"></span><span class="pill plain">A5 — 148×210 مم</span></div>' +
       '<div class="card-body" style="background:#0D0F12;padding:12px"><div style="max-width:322px;margin:0 auto">' + labelHtml(s) + '</div></div></div>' +
       '<div class="stack"><div class="card"><div class="card-head"><h3 class="card-title">اختيار الشحنة</h3></div>' +
       '<div class="card-body"><div class="field"><label>رقم البوليصة</label>' +
-      '<select class="inp" id="pickShip">' + db.shipments.slice(0, 40).map((x) =>
+      '<select class="inp" id="pickShip">' + list.slice(0, 60).map((x) =>
         '<option value="' + x.id + '"' + (x.id === s.id ? ' selected' : '') + '>' + x.id + ' — ' +
         U.esc(x.customerName) + ' (' + U.esc(x.governorate) + ')</option>').join('') + '</select></div>' +
       '<div class="field" style="margin-top:10px"><label>عدد الملصقات في الورقة</label>' +
-      '<select class="inp" id="perSheet"><option>1 في الصفحة</option><option>2 في الصفحة</option></select></div>' +
+      '<select class="inp" id="perSheet"><option value="1">1 في الصفحة</option><option value="2">2 في الصفحة</option></select></div>' +
       '<button class="btn btn-primary btn-block" style="margin-top:12px" id="print2">' + U.icon('printer') + 'طباعة البوليصة</button>' +
       '</div></div>' +
       '<div class="card"><div class="card-head"><h3 class="card-title">ورقة بوليصات</h3></div>' +
       '<div class="card-body" style="font-size:12px;color:var(--muted);line-height:1.7">' +
-      'تقدر تطبع 6 بوليصات مرة واحدة لشحنات النهاردة، أو تختار شحنة معينة وتطبعها لوحدها.</div>' +
-      '<button class="btn btn-block" style="margin-top:10px" id="printSheet">' + U.icon('barcode') + 'طباعة ورقة 6 بوليصات</button></div></div>' +
-      '</div></div>' +
+      'تقدر تطبع لحد 6 بوليصات مرة واحدة لشحنات النهاردة، أو تختار شحنة معينة وتطبعها لوحدها.</div>' +
+      '<button class="btn btn-block" style="margin-top:10px" id="printSheet">' + U.icon('barcode') + 'طباعة ورقة ' + sheet.length + ' بوليصات</button></div></div>' +
+      '</div>' +
       '<div class="card" id="sheetCard" style="margin-top:10px"><div class="card-head"><div><h3 class="card-title">ورقة بوليصات جاهزة</h3>' +
-      '<div class="card-sub">آخر 3 شحنات — جاهزة للطباعة</div></div><span class="spacer"></span>' +
+      '<div class="card-sub">آخر ' + sheet.length + ' شحنات — جاهزة للطباعة</div></div><span class="spacer"></span>' +
       '<button class="btn btn-sm" id="printSheet2">' + U.icon('printer') + 'طباعة</button></div>' +
-      '<div class="card-body" style="padding:12px"><div class="sheet-grid">' + sheet.map((x) => labelHtml(x, true, true)).join('') + '</div></div></div>';
+      '<div class="card-body" style="padding:12px"><div class="sheet-grid">' + sheet.map((x) => labelHtml(x, true, true)).join('') + '</div></div></div>' +
+      '<div id="printArea" class="print-area"></div>';
 
     return {
       nav: 'labels', crumb: 'البوليصات والباركود', html,
       bind(root) {
+        const area = root.querySelector('#printArea');
+        const perSheet = root.querySelector('#perSheet');
+
+        function doPrint(html, perPage) {
+          area.className = 'print-area' + (perPage === 2 ? ' two-up' : '');
+          area.innerHTML = html;
+          document.body.classList.add('printing-label');
+          const done = () => {
+            document.body.classList.remove('printing-label');
+            area.innerHTML = '';
+            window.removeEventListener('afterprint', done);
+          };
+          window.addEventListener('afterprint', done);
+          setTimeout(() => { window.print(); setTimeout(done, 1500); }, 60);
+        }
+
+        const one = () => doPrint('<div class="print-label">' + labelHtml(s) + '</div>', Number(perSheet.value) || 1);
+        const many = () => doPrint(sheet.map((x) => '<div class="print-label">' + labelHtml(x) + '</div>').join(''), Number(perSheet.value) || 1);
+
         root.querySelector('#pickShip').addEventListener('change', (e) => {
           U.ui.labelId = e.target.value;
           window.MS.render();
         });
-        const print = () => window.print();
-        root.querySelector('#printNow').addEventListener('click', print);
-        root.querySelector('#print2').addEventListener('click', print);
-        root.querySelector('#printSheet').addEventListener('click', print);
-        root.querySelector('#printSheet2').addEventListener('click', print);
+        root.querySelector('#printNow').addEventListener('click', one);
+        root.querySelector('#print2').addEventListener('click', one);
+        root.querySelector('#printSheet').addEventListener('click', many);
+        root.querySelector('#printSheet2').addEventListener('click', many);
       }
     };
   }
