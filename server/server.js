@@ -87,6 +87,10 @@ const ROUTES = [
   ['PATCH', /^\/api\/shipments\/([A-Za-z0-9\-_]+)\/courier$/, API.assignCourier],
   ['PATCH', /^\/api\/rates\/(.+)$/, API.setRate, ['name']],
   ['GET', /^\/api\/audit$/, API.auditList],
+  ['GET', /^\/api\/users$/, API.listUsers],
+  ['POST', /^\/api\/users$/, API.createUser],
+  ['PATCH', /^\/api\/users\/([A-Za-z0-9\-_]+)$/, API.updateUser],
+  ['POST', /^\/api\/users\/([A-Za-z0-9\-_]+)\/pin$/, API.setUserPin],
 
   // ---- بوابة التاجر ----
   ['GET', /^\/api\/merchant\/rates$/, API.merchantRatesEndpoint],
