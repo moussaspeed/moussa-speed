@@ -277,104 +277,119 @@ const H = require('./helpers');
     H.check('audit names the office user who did it', auditUsers.filter((e) => e.action === 'user_create').every((e) => e.role === 'admin'), null);
 
 
-    console.log('\n[employee role]');
-    const emp = H.client(base);
-    r = await admin.post('/api/users', { role: 'employee', name: 'منى الموظفة', phone: '01099990022', pin: '7788' });
-    H.check('admin creates an employee (201)', r.status === 201 && r.body.user.role === 'employee', r);
-    const empId = r.body.user && r.body.user.id;
-    r = await emp.post('/api/auth/login', { identifier: '01099990022', pin: '7788' });
-    H.check('employee logs in with his mobile (200)', r.status === 200 && r.body.user.role === 'employee', r);
+    console.log('\n[positions + permissions]');
+    r = await admin.get('/api/job-titles');
+    H.check('positions are seeded (200)', r.status === 200 && r.body.titles.length >= 6, r.body.titles && r.body.titles.length);
+    H.check('the permission catalogue has 11 switches', r.body.catalogue.length === 11, r.body.catalogue && r.body.catalogue.length);
+    H.check('CEO is seeded with everything', r.body.titles.find((t) => t.name === 'CEO').perms.length === 11, r.body.titles.find((t) => t.name === 'CEO'));
+    const ceoTitle = r.body.titles.find((t) => t.name === 'CEO');
 
+    r = await admin.post('/api/job-titles', { name: 'متابعة', perms: ['shipments.view', 'shipments.status', 'couriers.view', 'merchants.view'] });
+    H.check('admin creates a position with its switches (201)', r.status === 201 && r.body.title.perms.length === 4, r);
+    const posId = r.body.title && r.body.title.id;
+
+    r = await admin.post('/api/job-titles', { name: 'متابعة', perms: [] });
+    H.check('duplicate position name is refused (409)', r.status === 409, r);
+
+    console.log('\n[employee with a position]');
+    const emp = H.client(base);
+    r = await admin.post('/api/users', { role: 'employee', name: 'منى الموظفة', phone: '01099990022', pin: '7788', jobTitleId: posId });
+    H.check('admin creates an employee on that position (201)', r.status === 201 && r.body.user.jobTitleId === posId, r);
+    const empId = r.body.user && r.body.user.id;
+    H.check('the employee carries exactly his position switches',
+      JSON.stringify(r.body.user.perms.slice().sort()) === JSON.stringify(['couriers.view', 'merchants.view', 'shipments.status', 'shipments.view']), r.body.user.perms);
+
+    r = await emp.post('/api/auth/login', { identifier: '01099990022', pin: '7788' });
+    H.check('employee logs in (200)', r.status === 200, r);
     const empBoot = (await emp.get('/api/bootstrap')).body;
     const adminNow = (await admin.get('/api/bootstrap')).body;
-    H.check('employee sees every shipment', empBoot.shipments.length === adminNow.shipments.length, empBoot.shipments.length);
-    H.check('employee sees every courier', empBoot.couriers.length === adminNow.couriers.length && empBoot.couriers.length > 0, empBoot.couriers.length);
+    H.check('employee with عرض الشحنات sees every shipment', empBoot.shipments.length === adminNow.shipments.length, empBoot.shipments.length);
+    H.check('employee with المناديب sees the couriers', empBoot.couriers.length === adminNow.couriers.length && empBoot.couriers.length > 0, empBoot.couriers.length);
 
-    r = await emp.post('/api/shipments', {
-      merchantId: 'm1', customerName: 'عميل الموظف', phone: '01011112222', governorate: 'القاهرة',
-      area: 'مدينة نصر', address: 'شارع ١', payment: 'cod', cod: 250, weight: 1, pieces: 1, item: 'تيشيرت'
-    });
-    H.check('employee can create a shipment (201)', r.status === 201 && r.body.shipment && r.body.shipment.id, r);
+    r = await emp.post('/api/shipments', { merchantId: 'm1', customerName: 'عميل', phone: '01011112222', governorate: 'القاهرة', area: 'مدينة نصر', address: 'شارع ١', payment: 'cod', cod: 250, weight: 1, pieces: 1, item: 'تيشيرت' });
+    H.check('employee without إنشاء شحنة is refused (403)', r.status === 403, r);
+    r = await emp.patch('/api/shipments/' + adminNow.shipments[0].id + '/status', { status: 'ready', note: 'متابعة' });
+    H.check('employee with تغيير الحالة can move a shipment (200)', r.status === 200, r);
+    r = await emp.patch('/api/shipments/' + adminNow.shipments[0].id + '/courier', { courierId: 'c1' });
+    H.check('employee with تغيير الحالة can assign a courier (200)', r.status === 200, r);
+
+    r = await emp.get('/api/money/summary');
+    H.check('no الفلوس switch: money screen refused (403)', r.status === 403, r);
+    r = await emp.get('/api/audit');
+    H.check('no سجل الحركات switch: audit refused (403)', r.status === 403, r);
+    r = await emp.get('/api/pickups');
+    H.check('no طلبات الاستلام switch: pickups refused (403)', r.status === 403, r);
+    r = await emp.get('/api/users');
+    H.check('no المستخدمين switch: user list refused (403)', r.status === 403, r);
+    r = await emp.patch('/api/rates/القاهرة', { fee: 60 });
+    H.check('no أسعار الشحن switch: rates refused (403)', r.status === 403, r);
+    r = await emp.post('/api/handovers/HO-FAKE/confirm');
+    H.check('no تأكيد النقدية switch: handover confirm refused (403)', r.status === 403, r);
+    r = await emp.get('/api/courier/cash?courierId=c1');
+    H.check('no الفلوس switch: courier cash refused (403)', r.status === 403, r);
+
+    console.log('\n[position changes apply immediately]');
+    r = await admin.patch('/api/job-titles/' + posId, { perms: ['shipments.view', 'shipments.create', 'shipments.status', 'couriers.view', 'merchants.view'] });
+    H.check('admin adds إنشاء شحنة to the position (200)', r.status === 200 && r.body.title.perms.indexOf('shipments.create') >= 0, r);
+    r = await emp.post('/api/shipments', { merchantId: 'm1', customerName: 'عميل الموظف', phone: '01011112223', governorate: 'القاهرة', area: 'مدينة نصر', address: 'شارع ٢', payment: 'cod', cod: 200, weight: 1, pieces: 1, item: 'حذاء' });
+    H.check('the same live session can now create shipments', r.status === 201, r);
     const empShip = r.body.shipment;
 
-    r = await emp.patch('/api/shipments/' + empShip.id + '/status', { status: 'ready', note: 'جاهزة للمندوب' });
-    H.check('employee can move a shipment status (200)', r.status === 200 && r.body.shipment.status === 'ready', r);
-    r = await emp.patch('/api/shipments/' + empShip.id + '/courier', { courierId: 'c1' });
-    H.check('employee can assign a courier (200)', r.status === 200 && r.body.shipment.courierId === 'c1', r);
+    r = await admin.patch('/api/job-titles/' + posId, { perms: ['couriers.view', 'merchants.view'] });
+    const empBoot2 = (await emp.get('/api/bootstrap')).body;
+    H.check('removing عرض الشحنات hides the shipments on the next request', empBoot2.shipments.length === 0, empBoot2.shipments.length);
+    r = await emp.get('/api/shipments/' + empShip.id);
+    H.check('and the shipment itself is refused (403)', r.status === 403, r);
+    r = await admin.patch('/api/job-titles/' + posId, { perms: ['shipments.view', 'shipments.create', 'shipments.status', 'couriers.view', 'merchants.view'] });
 
-    r = await emp.get('/api/users');
-    H.check('employee cannot list users (403)', r.status === 403, r);
-    r = await emp.post('/api/users', { role: 'courier', name: 'x', phone: '01099990033', pin: '1234' });
-    H.check('employee cannot create users (403)', r.status === 403, r);
-    r = await emp.patch('/api/users/' + empId, { name: 'تبديل' });
-    H.check('employee cannot edit users (403)', r.status === 403, r);
+    console.log('\n[per-person override]');
+    const emp2 = H.client(base);
+    r = await admin.post('/api/users', { role: 'employee', name: 'سامي الموظف', phone: '01099990023', pin: '8899', jobTitleId: posId });
+    const emp2Id = r.body.user && r.body.user.id;
+    await emp2.post('/api/auth/login', { identifier: '01099990023', pin: '8899' });
+    r = await admin.patch('/api/users/' + emp2Id, { permsOverride: { 'money.view': true } });
+    H.check('admin grants one person a switch his position does not carry (200)', r.status === 200 && r.body.user.perms.indexOf('money.view') >= 0, r);
+    r = await emp2.get('/api/money/summary');
+    H.check('that person can open the money screen (200)', r.status === 200, r);
     r = await emp.get('/api/money/summary');
-    H.check('employee cannot open the money screen (403)', r.status === 403, r);
-    r = await emp.get('/api/courier/cash?courierId=c1');
-    H.check('employee cannot read courier cash (403)', r.status === 403, r);
-    r = await emp.get('/api/merchant/statement?merchantId=m1');
-    H.check('employee cannot open a merchant statement (403)', r.status === 403, r);
-    r = await emp.get('/api/handovers');
-    H.check('employee cannot list cash handovers (403)', r.status === 403, r);
-    r = await emp.post('/api/handovers/HO-FAKE/confirm');
-    H.check('employee cannot confirm a handover (403)', r.status === 403, r);
-    r = await emp.post('/api/handovers', { courierId: 'c1' });
-    H.check('employee cannot record a handover (403)', r.status === 403, r);
-    r = await emp.post('/api/shipments/' + empShip.id + '/collect');
-    H.check('employee cannot collect cash (403)', r.status === 403, r);
-    r = await emp.get('/api/audit');
-    H.check('employee cannot read the audit log (403)', r.status === 403, r);
-    r = await emp.patch('/api/rates/القاهرة', { fee: 60 });
-    H.check('employee cannot change shipping rates (403)', r.status === 403, r);
-
-    const auditEmp = (await admin.get('/api/audit?limit=100')).body.entries;
-    const empCreate = auditEmp.find((e) => e.action === 'shipment_create' && e.userName === 'منى الموظفة');
-    H.check('employee actions land in the audit log with his name', !!empCreate && empCreate.role === 'employee', empCreate);
-
-    r = await admin.patch('/api/users/' + empId, { active: false });
-    H.check('admin can deactivate an employee (200)', r.status === 200 && r.body.user.active === false, r);
-    await admin.patch('/api/users/' + empId, { active: true });
-    await emp.post('/api/auth/login', { identifier: '01099990022', pin: '7788' });
-
-
-    console.log('\n[job titles]');
-    r = await admin.get('/api/job-titles');
-    H.check('job titles are seeded (200)', r.status === 200 && r.body.titles.length >= 5, r.body.titles && r.body.titles.length);
-    H.check('CEO is one of the seeded titles', r.body.titles.some((t) => t.name === 'CEO'), r.body.titles);
-    const titles = r.body.titles;
-    const ceoTitle = titles.find((t) => t.name === 'CEO');
-
-    r = await emp.get('/api/job-titles');
-    H.check('employee can read the titles list (200)', r.status === 200, r);
-    r = await emp.post('/api/job-titles', { name: 'مزور' });
-    H.check('employee cannot add a title (403)', r.status === 403, r);
-
-    r = await admin.post('/api/job-titles', { name: 'مشرف مخزن' });
-    H.check('admin adds a title (201)', r.status === 201 && r.body.title.name === 'مشرف مخزن', r);
-    const newTitleId = r.body.title && r.body.title.id;
-    r = await admin.post('/api/job-titles', { name: 'مشرف مخزن' });
-    H.check('duplicate title is refused (409)', r.status === 409, r);
-    r = await admin.patch('/api/job-titles/' + newTitleId, { name: 'مشرف المخزن' });
-    H.check('admin renames a title (200)', r.status === 200 && r.body.title.name === 'مشرف المخزن', r);
-
-    r = await admin.patch('/api/users/' + empId, { jobTitleId: newTitleId });
-    H.check('employee gets a job title (200)', r.status === 200 && r.body.user.jobTitleId === newTitleId, r);
+    H.check('his colleague on the same position still cannot (403)', r.status === 403, r);
     r = await admin.get('/api/users');
-    const empRow = r.body.users.find((u) => u.id === empId);
-    H.check('the title shows in the users list', empRow && empRow.jobTitle === 'مشرف المخزن', empRow);
-    const adminRow = r.body.users.find((u) => u.role === 'admin');
-    H.check('the owner account carries the CEO title', adminRow && adminRow.jobTitle === 'CEO', adminRow);
-    r = await emp.get('/api/bootstrap');
-    H.check('employee sees his own title on his profile', r.body.me.jobTitle === 'مشرف المخزن', r.body.me);
+    const driftRow = r.body.users.find((u) => u.id === emp2Id);
+    const cleanRow = r.body.users.find((u) => u.id === empId);
+    H.check('the users list shows the drift for that person', driftRow.drift.length === 1 && driftRow.drift[0].key === 'money.view' && driftRow.drift[0].state === 'added', driftRow.drift);
+    H.check('a person who matches his position shows no drift', cleanRow.drift.length === 0, cleanRow.drift);
+    r = await admin.patch('/api/users/' + emp2Id, { permsOverride: { 'money.view': false } });
+    H.check('a switch can also be taken away from one person', r.status === 200 && r.body.user.perms.indexOf('money.view') < 0, r);
+    r = await emp2.get('/api/money/summary');
+    H.check('and it is refused immediately (403)', r.status === 403, r);
+    r = await admin.patch('/api/users/' + emp2Id, { permsOverride: null });
+    H.check('resetting the person returns him to his position', r.status === 200 && r.body.user.drift.length === 0, r.body.user.drift);
 
-    r = await admin.del('/api/job-titles/' + newTitleId);
-    H.check('a title in use cannot be deleted (409)', r.status === 409, r);
-    r = await admin.post('/api/job-titles', { name: 'مسمى مؤقت' });
-    const tmpId = r.body.title.id;
-    r = await admin.del('/api/job-titles/' + tmpId);
-    H.check('an unused title can be deleted (200)', r.status === 200, r);
-    const auditTitles = (await admin.get('/api/audit?limit=100')).body.entries;
-    H.check('title changes are audited', auditTitles.some((e) => e.action === 'job_title_create') && auditTitles.some((e) => e.action === 'job_title_delete'), null);
+    console.log('\n[who may change positions]');
+    r = await admin.patch('/api/job-titles/' + posId, { perms: ['shipments.view', 'shipments.status', 'couriers.view', 'merchants.view', 'users.manage'] });
+    r = await emp.patch('/api/job-titles/' + posId, { perms: ['users.manage', 'money.view'] });
+    H.check('an employee with المستخدمين still cannot change what a position may do (403)', r.status === 403, r);
+    r = await emp.post('/api/users', { role: 'employee', name: 'موظف جديد', phone: '01099990024', pin: '1122' });
+    H.check('but he can add people without a position, as his switch allows (201)', r.status === 201, r);
+    r = await emp.patch('/api/users/' + empId, { jobTitleId: ceoTitle.id });
+    H.check('an employee cannot move himself to another position (403)', r.status === 403, r);
+    r = await emp.patch('/api/users/' + emp2Id, { permsOverride: { 'money.view': true } });
+    H.check('nor hand switches to a colleague (403)', r.status === 403, r);
+    r = await emp.post('/api/users', { role: 'employee', name: 'موظف تاني', phone: '01099990025', pin: '3344', jobTitleId: ceoTitle.id });
+    H.check('nor create a new account on a powerful position (403)', r.status === 403, r);
+
+    console.log('\n[deleting a position]');
+    r = await admin.del('/api/job-titles/' + posId);
+    H.check('a position in use cannot be deleted (409)', r.status === 409, r);
+    r = await admin.post('/api/job-titles', { name: 'مؤقت', perms: [] });
+    const tmpPos = r.body.title.id;
+    r = await admin.del('/api/job-titles/' + tmpPos);
+    H.check('an unused position can be deleted (200)', r.status === 200, r);
+
+    const auditPos = (await admin.get('/api/audit?limit=100')).body.entries;
+    H.check('permission changes are audited with the old and new switches', auditPos.some((e) => e.action === 'position_perms_change'), null);
+    H.check('per-person overrides are audited', auditPos.some((e) => e.action === 'user_perms_change'), null);
+    H.check('the owner account is not governed by a position', (await admin.get('/api/bootstrap')).body.me.perms.length === 11, null);
 
     console.log('\n[transport guards]');
     r = await admin.post('/api/shipments/bulk-status', JSON.stringify({ ids: [], status: 'ready' }), { 'content-type': 'text/plain' });
