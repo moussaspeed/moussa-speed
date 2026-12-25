@@ -7,11 +7,11 @@ CREATE TABLE IF NOT EXISTS users (
   name TEXT NOT NULL,
   phone TEXT, username TEXT,
   pin_hash TEXT NOT NULL,
-  courier_id TEXT, merchant_id TEXT, job_title_id TEXT,
+  courier_id TEXT, merchant_id TEXT, job_title_id TEXT, perms_override TEXT,
   active INTEGER NOT NULL DEFAULT 1,
   created_at TEXT NOT NULL, last_login_at TEXT
 );
-CREATE TABLE IF NOT EXISTS job_titles (id TEXT PRIMARY KEY, name TEXT NOT NULL, sort INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS job_titles (id TEXT PRIMARY KEY, name TEXT NOT NULL, sort INTEGER NOT NULL DEFAULT 0, perms TEXT);
 CREATE UNIQUE INDEX IF NOT EXISTS ux_users_phone ON users(phone) WHERE phone IS NOT NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS ux_users_username ON users(username) WHERE username IS NOT NULL;
 
