@@ -1,6 +1,2 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="SHEAR — موسى سبيد">
-  <rect width="512" height="512" rx="113" fill="#E1251B"/>
-  <g transform="skewX(-11) translate(28 0)" fill="none" stroke="#FFFFFF" stroke-width="43" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M112 396V138L256 262 400 138V396"/>
-  </g>
-</svg>
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512.000 512.000" width="512.000" height="512.000"><title>Moussa Speed app icon</title><rect width="512.0" height="512.0" fill="#E1251B"/><g transform="translate(145.631,118.895) scale(2.742092)"><clipPath id="m110"><rect x="-200" y="0" width="400" height="100"/></clipPath><g clip-path="url(#m110)"><g transform="skewX(-11)"><path d="M 13,100 L 13,6 L 50,74 L 87,6 L 87,100" fill="none" stroke="#FFFFFF" stroke-width="26" stroke-linejoin="miter" stroke-miterlimit="30"/></g></g></g></svg>
