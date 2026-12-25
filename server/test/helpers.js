@@ -49,6 +49,7 @@ function client(base) {
     get: (p) => call('GET', p),
     post: (p, b, h) => call('POST', p, b === undefined ? {} : b, h),
     patch: (p, b, h) => call('PATCH', p, b === undefined ? {} : b, h),
+    del: (p, h) => call('DELETE', p, {}, h),
     get cookie() { return cookie; }
   };
 }
