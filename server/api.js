@@ -2,6 +2,7 @@
 'use strict';
 const A = require('./auth');
 const TZ = require('./tz');
+const { hashPin } = require('./seed');
 
 const STATUSES = ['review', 'ready', 'transit', 'delivered', 'postponed', 'returned'];
 const COURIER_STATUSES = ['transit', 'delivered', 'postponed', 'returned'];
@@ -105,7 +106,8 @@ function canSee(user, ship) {
 }
 
 function requireAdmin(user) {
-  if (!user || user.role !== 'admin') throw forbidden('العملية دي للإدارة بس.');
+  if (!user) throw new HttpError(401, 'UNAUTHENTICATED', 'لازم تسجّل الدخول الأول.');
+  if (user.role !== 'admin') throw forbidden('العملية دي للإدارة بس.');
 }
 function requireUser(user) {
   if (!user) throw new HttpError(401, 'UNAUTHENTICATED', 'لازم تسجّل الدخول الأول.');
@@ -784,11 +786,163 @@ async function moneySummary(ctx) {
   };
 }
 
+
+/* ---------- إدارة المستخدمين (إدارة فقط) ---------- */
+function userJson(r) {
+  return {
+    id: r.id, role: r.role, name: r.name,
+    phone: r.phone || null, username: r.username || null,
+    courierId: r.courier_id || null, merchantId: r.merchant_id || null,
+    active: !!Number(r.active), lastLoginAt: r.last_login_at || null,
+    createdAt: r.created_at
+  };
+}
+
+function validPin(pin) {
+  const p = String(pin || '').trim();
+  if (!/^\d{4,8}$/.test(p)) throw bad('الرقم السري لازم من ٤ لـ ٨ أرقام');
+  return p;
+}
+
+async function listUsers(ctx) {
+  const { repo, user } = ctx;
+  requireAdmin(user);
+  const rows = await repo.all('SELECT * FROM users ORDER BY role, name');
+  return { status: 200, body: { users: rows.map(userJson) } };
+}
+
+async function createUser(ctx) {
+  const { repo, user, body, ip } = ctx;
+  requireAdmin(user);
+  const b = body || {};
+  const role = String(b.role || '');
+  if (role !== 'courier' && role !== 'merchant') throw bad('النوع لازم مندوب أو تاجر');
+  const name = str(b.name, 2, 60, 'الاسم');
+  const pin = validPin(b.pin);
+
+  let login = null;
+  if (role === 'courier') {
+    login = String(b.phone || '').trim();
+    if (!/^01[0-9]{9}$/.test(login)) throw bad('رقم الموبايل لازم يبدأ بـ 01 ويكون ١١ رقم');
+  } else {
+    login = String(b.username || '').trim().toLowerCase();
+    if (!/^[a-z0-9_-]{3,20}$/.test(login)) throw bad('اسم المستخدم: ٣-٢٠ حرف إنجليزي أو رقم');
+  }
+  const clash = await repo.get('SELECT id FROM users WHERE phone = ? OR username = ?', [login, login]);
+  if (clash) throw conflict('LOGIN_TAKEN', 'الدخول ده مستخدم بالفعل');
+
+  const out = await repo.tx(async (t) => {
+    const now = new Date().toISOString();
+    let courierId = null, merchantId = null, userId;
+    if (role === 'courier') {
+      const max = await t.get("SELECT COALESCE(MAX(CAST(substr(id, 2) AS INTEGER)), 0) AS m FROM couriers WHERE id LIKE 'c%'");
+      courierId = 'c' + (Number(max.m) + 1);
+      await t.run('INSERT INTO couriers (id, name, phone, zone, active) VALUES (?,?,?,?,1)', [courierId, name, login, str(b.zone || '', 0, 60, 'المنطقة')]);
+      userId = 'u-' + courierId;
+      await t.run('INSERT INTO users (id, role, name, phone, username, pin_hash, courier_id, merchant_id, active, created_at) VALUES (?,?,?,?,NULL,?,?,NULL,1,?)',
+        [userId, 'courier', name, login, hashPin(pin), courierId, now]);
+    } else {
+      const max = await t.get("SELECT COALESCE(MAX(CAST(substr(id, 2) AS INTEGER)), 0) AS m FROM merchants WHERE id LIKE 'm%'");
+      merchantId = 'm' + (Number(max.m) + 1);
+      await t.run('INSERT INTO merchants (id, name, phone, created_at) VALUES (?,?,?,?)', [merchantId, name, str(b.phone2 || '', 0, 20, 'تليفون'), now]);
+      userId = 'u-' + merchantId;
+      await t.run('INSERT INTO users (id, role, name, phone, username, pin_hash, courier_id, merchant_id, active, created_at) VALUES (?,?,NULL,?,?,NULL,?,1,?)',
+        [userId, 'merchant', name, login, hashPin(pin), merchantId, now]);
+    }
+    await A.logAudit(t, {
+      user_id: user.id, user_name: user.name, role: user.role, action: 'user_create',
+      entity: 'user', entity_id: userId, to_value: role, ip,
+      detail: { role, name, login, courierId, merchantId }
+    });
+    return userId;
+  });
+
+  const row = await repo.get('SELECT * FROM users WHERE id = ?', [out]);
+  return { status: 201, body: { user: userJson(row) } };
+}
+
+async function updateUser(ctx) {
+  const { repo, user, params, body, ip } = ctx;
+  requireAdmin(user);
+  const row = await repo.get('SELECT * FROM users WHERE id = ?', [params.id]);
+  if (!row) throw notFound('المستخدم غير موجود');
+  const b = body || {};
+
+  const changes = {};
+  if (b.name !== undefined) changes.name = str(b.name, 2, 60, 'الاسم');
+  if (b.phone !== undefined && row.role === 'courier') {
+    const ph = String(b.phone).trim();
+    if (!/^01[0-9]{9}$/.test(ph)) throw bad('رقم الموبايل غير صحيح');
+    const clash = await repo.get('SELECT id FROM users WHERE phone = ? AND id <> ?', [ph, row.id]);
+    if (clash) throw conflict('LOGIN_TAKEN', 'الرقم ده مستخدم بالفعل');
+    changes.phone = ph;
+  }
+  if (b.username !== undefined && row.role === 'merchant') {
+    const un = String(b.username).trim().toLowerCase();
+    if (!/^[a-z0-9_-]{3,20}$/.test(un)) throw bad('اسم المستخدم غير صحيح');
+    const clash = await repo.get('SELECT id FROM users WHERE username = ? AND id <> ?', [un, row.id]);
+    if (clash) throw conflict('LOGIN_TAKEN', 'الاسم ده مستخدم بالفعل');
+    changes.username = un;
+  }
+  if (b.active !== undefined) {
+    if (row.id === user.id && !b.active) throw conflict('SELF', 'مينفعش توقف حسابك إنت');
+    changes.active = b.active ? 1 : 0;
+  }
+  if (b.zone !== undefined && row.courier_id) changes.zone = str(b.zone, 0, 60, 'المنطقة');
+  if (!Object.keys(changes).length) throw bad('مفيش تغييرات');
+
+  await repo.tx(async (t) => {
+    const sets = [];
+    const vals = [];
+    ['name', 'phone', 'username', 'active'].forEach((k) => {
+      if (changes[k] !== undefined) { sets.push(k + ' = ?'); vals.push(changes[k]); }
+    });
+    await t.run('UPDATE users SET ' + sets.join(', ') + ' WHERE id = ?', vals.concat([row.id]));
+    if (row.courier_id) {
+      if (changes.name !== undefined) await t.run('UPDATE couriers SET name = ? WHERE id = ?', [changes.name, row.courier_id]);
+      if (changes.phone !== undefined) await t.run('UPDATE couriers SET phone = ? WHERE id = ?', [changes.phone, row.courier_id]);
+      if (changes.zone !== undefined) await t.run('UPDATE couriers SET zone = ? WHERE id = ?', [changes.zone, row.courier_id]);
+      if (changes.active !== undefined) await t.run('UPDATE couriers SET active = ? WHERE id = ?', [changes.active, row.courier_id]);
+    }
+    if (row.merchant_id && changes.name !== undefined) {
+      await t.run('UPDATE merchants SET name = ? WHERE id = ?', [changes.name, row.merchant_id]);
+    }
+    if (changes.active !== undefined && !changes.active) {
+      await t.run('DELETE FROM sessions WHERE user_id = ?', [row.id]);
+    }
+    await A.logAudit(t, {
+      user_id: user.id, user_name: user.name, role: user.role, action: 'user_update',
+      entity: 'user', entity_id: row.id, ip, detail: changes
+    });
+  });
+
+  const fresh = await repo.get('SELECT * FROM users WHERE id = ?', [row.id]);
+  return { status: 200, body: { user: userJson(fresh) } };
+}
+
+async function setUserPin(ctx) {
+  const { repo, user, params, body, ip } = ctx;
+  requireAdmin(user);
+  const row = await repo.get('SELECT * FROM users WHERE id = ?', [params.id]);
+  if (!row) throw notFound('المستخدم غير موجود');
+  const pin = validPin((body || {}).pin);
+  await repo.tx(async (t) => {
+    await t.run('UPDATE users SET pin_hash = ? WHERE id = ?', [hashPin(pin), row.id]);
+    await t.run('DELETE FROM sessions WHERE user_id = ?', [row.id]);
+    await A.logAudit(t, {
+      user_id: user.id, user_name: user.name, role: user.role, action: 'pin_change',
+      entity: 'user', entity_id: row.id, ip, detail: { target: row.name }
+    });
+  });
+  return { status: 200, body: { ok: true, user: userJson(row) } };
+}
+
 module.exports = {
   HttpError, STATUSES,
   bootstrap, changes, getShipment, createShipment, setStatus, collect,
   assignCourier, bulkStatus, setRate, auditList, requireUser,
   // المرحلة التانية
   merchantRatesEndpoint, merchantCreateShipment, createPickup, listPickups, updatePickup,
-  statement, courierCash, createHandover, confirmHandover, moneySummary
+  statement, courierCash, createHandover, confirmHandover, moneySummary,
+  listUsers, createUser, updateUser, setUserPin
 };
