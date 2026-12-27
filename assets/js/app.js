@@ -69,7 +69,12 @@
       '<path d="M 13,100 L 13,6 L 50,74 L 87,6 L 87,100" fill="none" stroke="currentColor" stroke-width="26" ' +
       'stroke-linejoin="miter" stroke-miterlimit="30"/></g></g>',
     list: '<path d="M8 6h13M8 12h13M8 18h13"/><circle cx="3.5" cy="6" r="1.2"/><circle cx="3.5" cy="12" r="1.2"/><circle cx="3.5" cy="18" r="1.2"/>',
-    logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5M21 12H9"/>'
+    logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5M21 12H9"/>',
+    camera: '<path d="M3 8.5A2.5 2.5 0 0 1 5.5 6h1.8l1.2-2h7l1.2 2h1.8A2.5 2.5 0 0 1 21 8.5v9A2.5 2.5 0 0 1 18.5 20h-13A2.5 2.5 0 0 1 3 17.5z"/><circle cx="12" cy="13" r="3.6"/>',
+    file: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>',
+    star: '<path d="m12 3 2.6 5.6 6.1.8-4.5 4.2 1.2 6-5.4-3-5.4 3 1.2-6L3.3 9.4l6.1-.8z"/>',
+    briefcase: '<rect x="2.5" y="7" width="19" height="13" rx="2"/><path d="M8.5 7V5a2 2 0 0 1 2-2h3a2 2 0 0 1 2 2v2M2.5 12.5h19"/>',
+    doc: '<path d="M15 2H7a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V6z"/><path d="M15 2v4h4M8.5 12h7M8.5 16h5"/>'
   };
   function icon(name, cls) {
     return '<svg class="' + (cls || '') + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
@@ -103,6 +108,7 @@
   /* ---------- هيكل الصفحة ---------- */
   const NAV = [
     { group: 'الرئيسية' },
+    { id: 'ceo', label: 'صفحتي', icon: 'star', href: '#/ceo', ceo: true },
     { id: 'dashboard', label: 'لوحة التحكم', icon: 'grid', href: '#/dashboard' },
     { group: 'العمليات' },
     { id: 'shipments', label: 'الشحنات', icon: 'box', href: '#/shipments', count: true, perm: 'shipments.view' },
@@ -111,7 +117,7 @@
     { group: 'الإدارة' },
     { id: 'couriers', label: 'المناديب', icon: 'users', href: '#/couriers', perm: 'couriers.view' },
     { id: 'merchants', label: 'التجار', icon: 'tag', href: '#/merchants', perm: 'merchants.view' },
-    { id: 'users', label: 'المستخدمون', icon: 'settings', href: '#/users', perm: 'users.manage' },
+    { id: 'users', label: 'المستخدمون', icon: 'settings', href: '#/users', perm: 'users.manage', notForAdmin: true },
     { id: 'rates', label: 'أسعار الشحن', icon: 'tag', href: '#/rates', perm: 'rates.manage' },
     { group: 'الفلوس' },
     { id: 'money', label: 'الفلوس والتحصيل', icon: 'money', href: '#/money', perm: 'money.view' },
@@ -123,7 +129,8 @@
   const ROUTE_PERM = {
     shipments: 'shipments.view', new: 'shipments.create', labels: 'shipments.view',
     couriers: 'couriers.view', merchants: 'merchants.view', users: 'users.manage',
-    rates: 'rates.manage', money: 'money.view', pickups: 'pickups.manage', audit: 'audit.view'
+    rates: 'rates.manage', money: 'money.view', pickups: 'pickups.manage', audit: 'audit.view',
+    ceo: 'ceo.only'
   };
 
   function permsOfMe() {
@@ -136,11 +143,12 @@
     return permsOfMe().indexOf(key) >= 0;
   }
   function navFor(role) {
-    if (role === 'admin') return NAV;
+    if (role === 'admin') return NAV.filter((n) => !n.notForAdmin);
     const items = [];
     let pendingGroup = null;
     NAV.forEach((n) => {
       if (n.group) { pendingGroup = n; return; }
+      if (n.ceo) return;
       if (n.perm && !canDo(n.perm)) return;
       if (pendingGroup) { items.push(pendingGroup); pendingGroup = null; }
       items.push(n);
@@ -170,6 +178,72 @@
     return role === 'courier' ? 'مندوب' : 'تاجر';
   }
 
+  /* ---------- صور الناس ---------- */
+  function photoSrc(owner, photo) {
+    if (!owner || !photo || !photo.v) return null;
+    return '/api/blobs/photo:' + owner + '?v=' + photo.v;
+  }
+  const initialOf = (name) => { const s = String(name || '').trim(); return s ? s.slice(0, 1) : '؟'; };
+
+  /* مربع الصورة: صورة لو موجودة، وحرف الاسم لو مفيش */
+  function av(name, photo, size, owner, cls) {
+    const px = size || 34;
+    const rad = Math.round(px * 0.3);
+    const style = 'width:' + px + 'px;height:' + px + 'px;border-radius:' + rad + 'px;font-size:' + Math.round(px * 0.42) + 'px';
+    const src = photoSrc(owner, photo);
+    if (src) return '<span class="av" style="' + style + '"><img src="' + src + '" alt="" loading="lazy"></span>';
+    return '<span class="av av-init' + (cls ? ' ' + cls : '') + '" style="' + style + '">' + esc(initialOf(name)) + '</span>';
+  }
+
+  /* ---------- قراءة ملف وضغطه في المتصفح قبل الرفع ---------- */
+  function readFileAsDataUrl(file) {
+    return new Promise((resolve, reject) => {
+      const fr = new FileReader();
+      fr.onload = () => resolve(String(fr.result || ''));
+      fr.onerror = () => reject(new Error('مش قادرين نقرا الملف ده'));
+      fr.readAsDataURL(file);
+    });
+  }
+  function loadImage(dataUrl) {
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => reject(new Error('الملف ده مش صورة صالحة'));
+      img.src = dataUrl;
+    });
+  }
+  /* صورة مستند: تصغير لأقصى ضلع، و JPEG لحد ما تدخل في الحجم */
+  async function imageToJpeg(img, maxSide, maxBytes) {
+    const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+    const w = Math.max(1, Math.round(img.width * scale));
+    const h = Math.max(1, Math.round(img.height * scale));
+    const c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, w, h);
+    ctx.drawImage(img, 0, 0, w, h);
+    let q = 0.85;
+    let url = c.toDataURL('image/jpeg', q);
+    while (url.length > maxBytes && q > 0.4) { q -= 0.1; url = c.toDataURL('image/jpeg', q); }
+    return url;
+  }
+  async function fileToUpload(file, opts) {
+    const o = opts || {};
+    const maxBytes = o.maxBytes || 150 * 1024;
+    const isPdf = /pdf$/i.test(file.type) || /\.pdf$/i.test(file.name || '');
+    const dataUrl = await readFileAsDataUrl(file);
+    if (isPdf) {
+      if (o.noPdf) throw new Error('اختار صورة مش ملف PDF');
+      if (dataUrl.length > maxBytes * 1.9) throw new Error('الملف كبير — أقصى حجم ١.٥ ميجا');
+      return { dataUrl, name: file.name || 'ملف.pdf', isPdf: true };
+    }
+    if (!/^data:image\//.test(dataUrl)) throw new Error('الملف ده مش صورة');
+    const img = await loadImage(dataUrl);
+    const out = await imageToJpeg(img, o.maxSide || 1600, maxBytes);
+    return { dataUrl: out, name: (file.name || 'صورة').replace(/\.[^.]+$/, '') + '.jpg', isPdf: false };
+  }
+
   function brandBlock(size) {
     return '<img class="brand-logo" src="assets/icons/logo-reversed.svg" alt="موسى سبيد — MOUSSA SPEED">' +
       (size === 'full' ? '<div class="brand-sub">نظام إدارة الشحنات</div>' : '');
@@ -192,7 +266,7 @@
       (isAdmin ? '<div class="portal-card"><div class="pc-title">' + icon('truck') + ' بوابة المندوب</div>' +
       '<div class="pc-sub">شاشة الموبايل اللي المندوب بيشوف منها شحناته ويغيّر حالتها.</div>' +
       '<a class="btn btn-primary" href="#/courier">فتح بوابة المندوب</a></div>' : '') +
-      '<div class="side-user"><div class="avatar">' + esc((me.name || '؟').slice(0, 1)) + '</div>' +
+      '<div class="side-user">' + av(me.name, me.photo, 34, me.photoOwner) +
       '<div class="su-txt"><div class="user-name">' + esc(me.name) + '</div>' +
       '<div class="user-role">' + roleLabel(me.role) + '</div></div>' +
       '<button class="icon-btn" id="logoutBtn" title="تسجيل الخروج">' + icon('logout') + '</button></div></aside>';
@@ -205,9 +279,9 @@
       '<div class="top-search">' + icon('search') +
       '<input id="topSearch" placeholder="ابحث برقم البوليصة أو اسم العميل" autocomplete="off"></div>' +
       '<button class="icon-btn" id="bellBtn" title="التنبيهات">' + icon('bell') + '<span class="dot"></span></button>' +
-      '<div class="user"><div class="avatar">' + esc((S.me().name || '؟').slice(0, 1)) + '</div><div>' +
+      '<div class="user">' + av(S.me().name, S.me().photo, 34, S.me().photoOwner) + '<div>' +
       '<div class="user-name">' + esc(S.me().name) + '</div>' +
-      '<div class="user-role">' + (S.me().role === 'admin' ? 'مدير الشركة' : 'تاجر') + '</div></div></div></header>';
+      '<div class="user-role">' + esc(roleLabel(S.me().role)) + '</div></div></div></header>';
   }
 
   function renderAdmin(view, crumb, nav) {
@@ -285,7 +359,8 @@
     setTimeout(() => { window.print(); setTimeout(done, 1800); }, 80);
   }
 
-  window.MS = { ui, toast, modal, icon, esc, money, cnt, nfmt, d, t, ds, dt, dayKey, render, printDoc };
+  window.MS = { ui, toast, modal, icon, esc, money, cnt, nfmt, d, t, ds, dt, dayKey, render, printDoc,
+    av, photoSrc, initialOf, readFileAsDataUrl, loadImage, imageToJpeg, fileToUpload };
 
   function parse() {
     const h = (location.hash || '#/dashboard').replace(/^#\/?/, '');
@@ -334,7 +409,7 @@
     if (role === 'employee') {
       const need = ROUTE_PERM[route];
       if (need && !canDo(need)) { location.hash = '#/dashboard'; return; }
-      if (route === 'courier' || route === 'statement' || route === 'merchant') { location.hash = '#/dashboard'; return; }
+      if (route === 'courier' || route === 'statement' || route === 'merchant' || route === 'ceo') { location.hash = '#/dashboard'; return; }
       let v;
       if (route === 'shipments' && id) v = window.MS_ADMIN.shipmentDetail(id);
       else if (route === 'shipments') v = window.MS_ADMIN.shipments();
@@ -342,7 +417,7 @@
       else if (route === 'labels') v = window.MS_ADMIN.labels();
       else if (route === 'couriers') v = window.MS_ADMIN.couriers();
       else if (route === 'merchants') v = window.MS_ADMIN.merchants();
-      else if (route === 'users') v = window.MS_USERS.users();
+      else if (route === 'users') v = window.MS_USERS.page({ ceo: false });
       else if (route === 'rates') v = window.MS_ADMIN.rates();
       else if (route === 'audit') v = window.MS_ADMIN.audit();
       else if (route === 'money') v = window.MS_MONEY.moneyScreen();
@@ -368,7 +443,8 @@
     else if (route === 'merchants') view = window.MS_ADMIN.merchants();
     else if (route === 'rates') view = window.MS_ADMIN.rates();
     else if (route === 'audit') view = window.MS_ADMIN.audit();
-    else if (route === 'users') view = window.MS_USERS.users();
+    else if (route === 'users') view = window.MS_USERS.page({ ceo: false });
+    else if (route === 'ceo') view = window.MS_USERS.page({ ceo: true });
     else if (route === 'money') view = window.MS_MONEY.moneyScreen();
     else if (route === 'handovers') view = window.MS_MONEY.handoversScreen();
     else if (route === 'pickups') view = window.MS_MONEY.pickupsAdmin();
@@ -379,7 +455,8 @@
 
   function afterAuth() {
     const role = S.get().me.role;
-    location.hash = role === 'courier' ? '#/courier' : (role === 'merchant' ? '#/merchant' : '#/dashboard');
+    /* صاحب الحساب بيفتح على صفحته هو */
+    location.hash = role === 'courier' ? '#/courier' : (role === 'merchant' ? '#/merchant' : (role === 'admin' ? '#/ceo' : '#/dashboard'));
     render();
   }
 
