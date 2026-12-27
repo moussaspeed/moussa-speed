@@ -13,7 +13,7 @@ const API = require('./api');
 const PORT = Number(process.env.PORT || 8080);
 const HOST = process.env.HOST || '0.0.0.0';
 const ROOT = path.resolve(__dirname, '..');
-const MAX_BODY = 256 * 1024;
+const MAX_BODY = 4 * 1024 * 1024;
 
 const log = (...a) => console.log(new Date().toISOString(), ...a);
 const repo = createRepo();
@@ -32,7 +32,7 @@ const SEC_HEADERS = {
   'X-Frame-Options': 'DENY',
   'Referrer-Policy': 'no-referrer',
   'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
-  'Permissions-Policy': 'geolocation=(), camera=(), microphone=()'
+  'Permissions-Policy': 'geolocation=(), camera=(self), microphone=()'
 };
 
 function sendJson(res, status, obj, extra) {
@@ -43,6 +43,22 @@ function sendJson(res, status, obj, extra) {
     'Cache-Control': 'no-store'
   }, SEC_HEADERS, extra || {}));
   res.end(body);
+}
+
+/* صورة أو ملف ورقة: بايتات خام بذاكرة طويلة و ETag */
+function sendRaw(req, res, raw) {
+  const etag = '"' + raw.etag + '"';
+  const safeName = String(raw.filename || 'file').replace(/[^A-Za-z0-9._-]+/g, '_').slice(0, 60) || 'file';
+  const headers = Object.assign({
+    'Content-Type': raw.mime,
+    'Content-Length': raw.bytes.length,
+    'Cache-Control': 'private, max-age=31536000, immutable',
+    'ETag': etag,
+    'Content-Disposition': (raw.mime === 'application/pdf' ? 'attachment' : 'inline') + '; filename="' + safeName + '"'
+  }, SEC_HEADERS);
+  if (String(req.headers['if-none-match'] || '') === etag) { res.writeHead(304, headers); return res.end(); }
+  res.writeHead(200, headers);
+  res.end(req.method === 'HEAD' ? undefined : raw.bytes);
 }
 
 function readBody(req) {
@@ -92,6 +108,29 @@ const ROUTES = [
   ['PATCH', /^\/api\/job-titles\/([A-Za-z0-9\-_]+)$/, API.updateJobTitle],
   ['DELETE', /^\/api\/job-titles\/([A-Za-z0-9\-_]+)$/, API.deleteJobTitle],
   ['GET', /^\/api\/users$/, API.listUsers],
+  ['GET', /^\/api\/people$/, API.peopleList],
+  ['GET', /^\/api\/ceo\/people$/, API.ceoPeople],
+  ['GET', /^\/api\/blobs\/([A-Za-z0-9:_-]+)$/, API.getBlob],
+  ['PUT', /^\/api\/photos\/([A-Za-z0-9:_-]+)$/, API.setPhoto, ['owner']],
+  ['DELETE', /^\/api\/photos\/([A-Za-z0-9:_-]+)$/, API.removePhoto, ['owner']],
+  ['GET', /^\/api\/doc-types$/, API.listDocTypes],
+  ['POST', /^\/api\/doc-types$/, API.createDocType],
+  ['PATCH', /^\/api\/doc-types\/([A-Za-z0-9_-]+)$/, API.updateDocType],
+  ['DELETE', /^\/api\/doc-types\/([A-Za-z0-9_-]+)$/, API.deleteDocType],
+  ['GET', /^\/api\/couriers\/([A-Za-z0-9_-]+)\/documents$/, API.courierDocuments],
+  ['PATCH', /^\/api\/couriers\/([A-Za-z0-9_-]+)\/documents\/([A-Za-z0-9_-]+)$/, API.setCourierDoc, ['id', 'typeId']],
+  ['PUT', /^\/api\/couriers\/([A-Za-z0-9_-]+)\/documents\/([A-Za-z0-9_-]+)\/file$/, API.setCourierDocFile, ['id', 'typeId']],
+  ['DELETE', /^\/api\/couriers\/([A-Za-z0-9_-]+)\/documents\/([A-Za-z0-9_-]+)\/file$/, API.removeCourierDocFile, ['id', 'typeId']],
+  ['GET', /^\/api\/companies$/, API.listCompanies],
+  ['POST', /^\/api\/companies$/, API.createCompany],
+  ['GET', /^\/api\/companies\/([A-Za-z0-9_-]+)$/, API.companyDetail],
+  ['PATCH', /^\/api\/companies\/([A-Za-z0-9_-]+)$/, API.updateCompany],
+  ['PATCH', /^\/api\/companies\/([A-Za-z0-9_-]+)\/rate$/, API.setCompanyRate],
+  ['POST', /^\/api\/companies\/([A-Za-z0-9_-]+)\/shipments$/, API.companyCreateShipment],
+  ['GET', /^\/api\/companies\/([A-Za-z0-9_-]+)\/documents$/, API.companyDocuments],
+  ['PATCH', /^\/api\/companies\/([A-Za-z0-9_-]+)\/documents\/([A-Za-z0-9_-]+)$/, API.setCompanyDoc, ['id', 'typeId']],
+  ['PUT', /^\/api\/companies\/([A-Za-z0-9_-]+)\/documents\/([A-Za-z0-9_-]+)\/file$/, API.setCompanyDocFile, ['id', 'typeId']],
+  ['DELETE', /^\/api\/companies\/([A-Za-z0-9_-]+)\/documents\/([A-Za-z0-9_-]+)\/file$/, API.removeCompanyDocFile, ['id', 'typeId']],
   ['POST', /^\/api\/users$/, API.createUser],
   ['PATCH', /^\/api\/users\/([A-Za-z0-9\-_]+)$/, API.updateUser],
   ['POST', /^\/api\/users\/([A-Za-z0-9\-_]+)\/pin$/, API.setUserPin],
@@ -191,6 +230,7 @@ const server = http.createServer(async (req, res) => {
     const user = await A.userFromRequest(repo, req);
     const ctx = { repo, req, user, body, params: route.params, ip: clientIp(req), query: parsed.query || {} };
     const out = await route.fn(ctx);
+    if (out.raw) return sendRaw(req, res, out.raw);
     sendJson(res, out.status || 200, out.body, out.cookie ? { 'Set-Cookie': out.cookie } : undefined);
   } catch (e) {
     if (e instanceof API.HttpError) return sendJson(res, e.status, { error: e.code, message: e.message });
@@ -209,7 +249,10 @@ const MIGRATIONS = [
   'ALTER TABLE shipments ADD COLUMN handover_id TEXT',
   'ALTER TABLE users ADD COLUMN job_title_id TEXT',
   'ALTER TABLE users ADD COLUMN perms_override TEXT',
-  'ALTER TABLE job_titles ADD COLUMN perms TEXT'
+  'ALTER TABLE job_titles ADD COLUMN perms TEXT',
+  'ALTER TABLE users ADD COLUMN email TEXT',
+  'ALTER TABLE shipments ADD COLUMN company_id TEXT',
+  'ALTER TABLE shipments ADD COLUMN company_order_ref TEXT'
 ];
 
 async function start() {
