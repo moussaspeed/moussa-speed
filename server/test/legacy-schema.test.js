@@ -31,6 +31,17 @@ const OLD_SHIPMENTS = `CREATE TABLE shipments (
   db.exec(OLD_SHIPMENTS);
   db.exec('CREATE TABLE couriers (id TEXT PRIMARY KEY, name TEXT NOT NULL, phone TEXT, zone TEXT, active INTEGER NOT NULL DEFAULT 1);');
   db.exec("INSERT INTO couriers (id, name, phone, zone, active) VALUES ('c1','مندوب قديم','01012340001','مدينة نصر',1);");
+  /* الأوراق اللي كانت موجودة قبل ما نضيف نطاق الموظفين — زي قاعدة الإنتاج بالظبط */
+  db.exec(`CREATE TABLE document_types (
+    id TEXT PRIMARY KEY, name TEXT NOT NULL, scope TEXT NOT NULL DEFAULT 'courier',
+    sort INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL);`);
+  const seededAt = new Date().toISOString();
+  const oldTypes = [
+    ['dtseed1', 'بطاقة الرقم القومي', 'courier'], ['dtseed2', 'فيش جنائي', 'courier'], ['dtseed3', 'عقد عمل', 'courier'],
+    ['dtseed7', 'السجل التجاري', 'company'], ['dtseed8', 'البطاقة الضريبية', 'company'], ['dtseed9', 'عقد التوريد', 'company']
+  ];
+  oldTypes.forEach((t, i) => db.prepare('INSERT INTO document_types (id, name, scope, sort, active, created_at) VALUES (?,?,?,?,1,?)')
+    .run(t[0], t[1], t[2], i + 1, seededAt));
   db.exec('CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);');
   db.exec("INSERT INTO meta VALUES ('seeded', '2026-12-25T00:00:00.000Z');");
   const now = new Date().toISOString();
@@ -61,6 +72,13 @@ const OLD_SHIPMENTS = `CREATE TABLE shipments (
     H.check('the old shipment columns are still there', shipCols.indexOf('settled_at') >= 0 && shipCols.indexOf('handover_id') >= 0, shipCols);
     H.check('the new tables were created', ['blobs', 'companies', 'company_rates', 'document_types', 'subject_documents']
       .every((t) => tables.indexOf(t) >= 0), tables);
+
+    const scopes = new DatabaseSync(dbFile);
+    const byScope = (sc) => scopes.prepare('SELECT COUNT(*) AS n FROM document_types WHERE scope = ?').get(sc).n;
+    const counts = { courier: byScope('courier'), employee: byScope('employee'), company: byScope('company') };
+    scopes.close();
+    H.check('the new scope is seeded on a database that already had the other two', counts.employee === 3, counts);
+    H.check('and the scopes that were already there are not duplicated', counts.courier === 3 && counts.company === 3, counts);
 
     r = await admin.get('/api/bootstrap');
     H.check('bootstrap reads the old data without a 500', r.status === 200 && r.body.shipments.length === 1, r.status);
