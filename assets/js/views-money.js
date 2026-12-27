@@ -206,8 +206,9 @@
           const totals = data.totals;
 
           const courierRows = data.couriers.map((c) =>
-            '<tr data-c="' + c.id + '"><td><div style="font-weight:700">' + U.esc(c.name) + '</div>' +
-            '<div style="font-size:11px;color:var(--dim)">' + U.esc(c.zone || '') + '</div></td>' +
+            '<tr data-c="' + c.id + '"><td><div class="person">' + U.av(c.name, c.photo, 30, 'courier:' + c.id) +
+            '<div><div style="font-weight:700">' + U.esc(c.name) + '</div>' +
+            '<div style="font-size:11px;color:var(--dim)">' + U.esc(c.zone || '') + '</div></div></div></td>' +
             '<td class="num">' + U.nfmt(c.heldCount) + '</td>' +
             '<td class="num" style="font-weight:800;color:' + (c.held ? 'var(--gold)' : 'var(--dim)') + '">' + U.money(c.held) + '</td>' +
             '<td>' + (c.reportedCount
@@ -240,7 +241,11 @@
 
           const ho = data.handovers.length ? data.handovers.map((h) =>
             '<tr><td class="mono">' + U.dt(h.reportedAt) + '</td>' +
-            '<td>' + U.esc(h.courierName || h.courierId) + '</td>' +
+            '<td>' + (function () {
+              const cc = S.courierById(h.courierId);
+              return '<div class="person">' + U.av(h.courierName || h.courierId, cc ? cc.photo : null, 28, 'courier:' + h.courierId) +
+                '<div style="font-weight:700">' + U.esc(h.courierName || h.courierId) + '</div></div>';
+            })() + '</td>' +
             '<td class="num">' + U.money(h.amount) + '</td>' +
             '<td>' + (h.status === 'confirmed'
               ? '<span class="pill delivered"><i></i>متأكد</span>'
