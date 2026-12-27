@@ -56,7 +56,7 @@
       '<div class="pcard-main"><div class="pcard-name">' + esc(p.name) +
       (p.active ? '' : ' <span class="pill returned" style="font-size:9.5px;padding:1px 5px">موقوف</span>') + '</div>' +
       '<div class="pcard-sub">' + esc(personSub(p)) + '</div></div>' +
-      '<div class="pcard-side">' + (p.kind === 'courier' ? docBadge(p.docs) : '') +
+      '<div class="pcard-side">' + (p.docs ? docBadge(p.docs) : '') +
       '<span class="chev">' + U.icon('chev') + '</span></div></button>';
   }
 
@@ -183,7 +183,7 @@
       (p.photo ? '<button class="btn btn-sm btn-danger" id="shPhotoDel">حذف الصورة</button>' : '') + '</div>' +
       '<div class="sheet-sec"><h4>البيانات</h4>' + rows.map(([k, v, rtl]) =>
         '<div class="kvline"><span class="k">' + k + '</span><span class="v' + (rtl ? ' rtl' : '') + '">' + esc(v) + '</span></div>').join('') + '</div>' +
-      (p.kind === 'courier' ? '<div class="sheet-sec"><div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">' +
+      (p.docs ? '<div class="sheet-sec"><div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">' +
         '<h4 style="margin:0;flex:1">الأوراق المطلوبة</h4>' + docBadge(p.docs) + '</div>' +
         '<div id="docList"><div class="docrow-meta">بنجيب الأوراق…</div></div></div>' : '') +
       '<div class="sheet-sec"><h4>الحساب</h4><div class="acts" style="margin-top:0">' +
@@ -214,7 +214,10 @@
       if (perms) perms.addEventListener('click', () => { close(); permsModal(p, after); });
       const tog = scrim.querySelector('#shToggle');
       if (tog) tog.addEventListener('click', () => { close(); togglePerson(p, after); });
-      if (p.kind === 'courier') docsBlock(scrim.querySelector('#docList'), 'courier', p.courierId, p, after);
+      if (p.docs) {
+        const subject = p.kind === 'courier' ? 'courier:' + p.courierId : 'user:' + p.id;
+        docsBlock(scrim.querySelector('#docList'), subject, after);
+      }
     });
   }
 
@@ -234,12 +237,12 @@
     inp.click();
   }
 
-  async function docsBlock(host, kind, id, subject, after) {
+  async function docsBlock(host, subject, after) {
     if (!host) return;
     const draw = async () => {
       let r;
       try {
-        r = await S.documents(kind, id);
+        r = await S.documents(subject);
       } catch (e) {
         host.innerHTML = '<div class="docrow-meta" style="color:var(--red)">' + esc(e.message || 'تعذّر تحميل الأوراق') + '</div>';
         return;
@@ -269,29 +272,29 @@
         const typeId = row.dataset.type;
         row.querySelector('[data-ok]').addEventListener('click', async () => {
           try {
-            await S.setDocStatus(kind, id, typeId, 'submitted', '');
+            await S.setDocStatus(subject, typeId, 'submitted', '');
             U.toast('تم تسجيل الورقة');
             draw();
             after && after();
           } catch (e) { U.toast(e.message || 'تعذّر الحفظ', 'warn'); }
         });
-        row.querySelector('[data-no]').addEventListener('click', () => rejectModal(kind, id, typeId, draw, after));
+        row.querySelector('[data-no]').addEventListener('click', () => rejectModal(subject, typeId, draw, after));
         row.querySelector('[data-file]').addEventListener('click', () => {
           const doc = r.docs.find((x) => x.typeId === typeId);
-          if (doc && doc.file) fileSheet(kind, id, typeId, doc, draw, after);
-          else attach(kind, id, typeId, draw, after);
+          if (doc && doc.file) fileSheet(subject, typeId, doc, draw, after);
+          else attach(subject, typeId, draw, after);
         });
       });
     };
     draw();
   }
 
-  function attach(kind, id, typeId, draw, after) {
+  function attach(subject, typeId, draw, after) {
     pickFile('image/*,application/pdf', null, async (file) => {
       U.toast('بنرفع الملف…');
       try {
         const up = await U.fileToUpload(file, { maxSide: 1700, maxBytes: 1100 * 1024 });
-        await S.attachDocFile(kind, id, typeId, up.dataUrl, up.name);
+        await S.attachDocFile(subject, typeId, up.dataUrl, up.name);
         U.toast('تم رفع الملف');
         draw();
         after && after();
@@ -299,7 +302,7 @@
     });
   }
 
-  function fileSheet(kind, id, typeId, doc, draw, after) {
+  function fileSheet(subject, typeId, doc, draw, after) {
     const body = '<div style="font-size:12.5px;line-height:1.9">الملف المرفوع: <b>' + esc(doc.file.name) + '</b>' +
       (doc.file.at ? '<br><span style="color:var(--dim)">اترفع ' + U.ds(doc.file.at) + '</span>' : '') + '</div>';
     U.modal('ملف ' + doc.name, body,
@@ -310,7 +313,7 @@
         scrim.querySelector('#fClose').addEventListener('click', close);
         scrim.querySelector('#fDel').addEventListener('click', async () => {
           try {
-            await S.removeDocFile(kind, id, typeId);
+            await S.removeDocFile(subject, typeId);
             close();
             U.toast('تم حذف الملف');
             draw();
@@ -320,7 +323,7 @@
       });
   }
 
-  function rejectModal(kind, id, typeId, draw, after) {
+  function rejectModal(subject, typeId, draw, after) {
     const body = '<div style="font-size:12.5px;color:var(--muted);line-height:1.8;margin-bottom:10px">' +
       'اكتب سبب الرفض — ده اللي هيظهر لحد ما الورقة تتسلّم تاني.</div>' +
       '<input class="inp" id="rjNote" placeholder="مثال: الصورة مش واضحة" style="width:100%">' +
@@ -338,7 +341,7 @@
             return;
           }
           try {
-            await S.setDocStatus(kind, id, typeId, 'rejected', note);
+            await S.setDocStatus(subject, typeId, 'rejected', note);
             close();
             U.toast('تم تسجيل الرفض');
             draw();
@@ -477,8 +480,9 @@
     let scope = 'courier';
     const body = '<div style="font-size:12.5px;color:var(--muted);line-height:1.8;margin-bottom:10px">' +
       'الأوراق اللي بتطلبها من الناس. اللي بتضيفه هنا بيظهر لكل مندوب (أو لكل شركة) كحاجة ناقصة لحد ما تتسلّم.</div>' +
-      '<div style="display:flex;gap:6px;margin-bottom:10px">' +
+      '<div style="display:flex;gap:6px;margin-bottom:10px;flex-wrap:wrap">' +
       '<button class="btn btn-sm" data-scope="courier" id="scCourier">أوراق المناديب</button>' +
+      '<button class="btn btn-sm" data-scope="employee" id="scEmployee">أوراق الموظفين</button>' +
       '<button class="btn btn-sm" data-scope="company" id="scCompany">أوراق الشركات</button></div>' +
       '<div id="dtList"></div>' +
       '<div style="display:flex;gap:6px;margin-top:10px"><input class="inp" id="dtNew" placeholder="اسم الورقة الجديدة" style="flex:1">' +
@@ -492,6 +496,7 @@
       const setScope = (s) => {
         scope = s;
         scrim.querySelector('#scCourier').className = 'btn btn-sm' + (s === 'courier' ? ' btn-primary' : '');
+        scrim.querySelector('#scEmployee').className = 'btn btn-sm' + (s === 'employee' ? ' btn-primary' : '');
         scrim.querySelector('#scCompany').className = 'btn btn-sm' + (s === 'company' ? ' btn-primary' : '');
         draw();
       };
@@ -528,6 +533,7 @@
         });
       };
       scrim.querySelector('#scCourier').addEventListener('click', () => setScope('courier'));
+      scrim.querySelector('#scEmployee').addEventListener('click', () => setScope('employee'));
       scrim.querySelector('#scCompany').addEventListener('click', () => setScope('company'));
       scrim.querySelector('#dtAdd').addEventListener('click', async () => {
         const inp = scrim.querySelector('#dtNew');
@@ -944,7 +950,7 @@
         });
         modalBody.querySelector('#csRates').addEventListener('click', () => ratesModal(d, reload));
         modalBody.querySelector('#csOrder').addEventListener('click', () => orderModal(d, () => { reload(); after && after(); }));
-        docsBlock(modalBody.querySelector('#coDocs'), 'company', c.id, null, () => { after && after(); });
+        docsBlock(modalBody.querySelector('#coDocs'), 'company:' + c.id, () => { after && after(); });
       };
       reload();
     });
