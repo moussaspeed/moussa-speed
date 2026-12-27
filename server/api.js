@@ -1025,23 +1025,21 @@ async function ensureDefaults(repo) {
     }
   }
   /* قائمة أوراق افتراضية أول مرة — هو بيغيّرها زي ما يحب */
-  const docCount = await repo.get('SELECT COUNT(*) AS n FROM document_types');
-  if (!Number(docCount.n)) {
-    const seeds = [
-      ['بطاقة الرقم القومي', 'courier'],
-      ['فيش جنائي', 'courier'],
-      ['عقد عمل', 'courier'],
-      ['بطاقة الرقم القومي', 'employee'],
-      ['فيش جنائي', 'employee'],
-      ['عقد عمل', 'employee'],
-      ['السجل التجاري', 'company'],
-      ['البطاقة الضريبية', 'company'],
-      ['عقد التوريد', 'company']
-    ];
-    for (let i = 0; i < seeds.length; i++) {
+  /* الأوراق الافتراضية بتتزرع لكل نطاق لوحده.
+     قاعدة الإنتاج بتفضل موجودة وفيها أوراق المناديب والشركات، فلازم النطاق الجديد
+     (الموظفين مثلًا) يتزرع لوحده من غير ما نستنى قاعدة فاضية. */
+  const DOC_SEEDS = [
+    ['courier', ['بطاقة الرقم القومي', 'فيش جنائي', 'عقد عمل']],
+    ['employee', ['بطاقة الرقم القومي', 'فيش جنائي', 'عقد عمل']],
+    ['company', ['السجل التجاري', 'البطاقة الضريبية', 'عقد التوريد']]
+  ];
+  for (const [scope, names] of DOC_SEEDS) {
+    const have = await repo.get('SELECT COUNT(*) AS n FROM document_types WHERE scope = ?', [scope]);
+    if (Number(have.n)) continue;
+    for (let i = 0; i < names.length; i++) {
       try {
         await repo.run('INSERT INTO document_types (id, name, scope, sort, active, created_at) VALUES (?,?,?,?,1,?)',
-          ['dtseed' + (i + 1), seeds[i][0], seeds[i][1], i + 1, new Date().toISOString()]);
+          ['dtseed-' + scope + '-' + (i + 1), names[i], scope, i + 1, new Date().toISOString()]);
       } catch (e) { /* موجود */ }
     }
   }
