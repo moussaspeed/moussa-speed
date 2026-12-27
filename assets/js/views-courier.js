@@ -21,7 +21,7 @@
 
   function head(c, extra) {
     return '<div class="m-head"><div class="m-top">' +
-      '<div class="m-avatar">' + U.esc(c.name.slice(0, 2)) + '</div>' +
+      U.av(c.name, c.photo, 42, 'courier:' + c.id) +
       '<div><div class="m-hello">مندوب — ' + U.esc(c.zone) + '</div>' +
       '<div class="m-name">' + U.esc(c.name) + '</div></div>' +
       '<button class="icon-btn" id="mBell" title="تنبيهات اليوم">' + U.icon('bell') + '<span class="dot"></span></button></div>' +
