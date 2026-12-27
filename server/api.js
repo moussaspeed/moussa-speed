@@ -1031,6 +1031,9 @@ async function ensureDefaults(repo) {
       ['بطاقة الرقم القومي', 'courier'],
       ['فيش جنائي', 'courier'],
       ['عقد عمل', 'courier'],
+      ['بطاقة الرقم القومي', 'employee'],
+      ['فيش جنائي', 'employee'],
+      ['عقد عمل', 'employee'],
       ['السجل التجاري', 'company'],
       ['البطاقة الضريبية', 'company'],
       ['عقد التوريد', 'company']
@@ -1380,7 +1383,7 @@ async function photoMapFor(repo) {
 
 /* عدد الأوراق لكل مندوب أو شركة: المطلوب من قائمته، والناقص = المطلوب - اللي اتسلّم */
 async function docSummaryAll(repo, scope) {
-  const sc = scope === 'company' ? 'company' : 'courier';
+  const sc = scopeOf(scope);
   const totalRow = await repo.get('SELECT COUNT(*) AS n FROM document_types WHERE active = 1 AND scope = ?', [sc]);
   const total = Number(totalRow.n);
   const rows = await repo.all(`SELECT sd.subject, sd.status, COUNT(*) AS n FROM subject_documents sd
@@ -1499,7 +1502,13 @@ async function requireCourier(repo, id) {
 }
 
 /* ---------- قائمة الأوراق المطلوبة (لكل نوع من الأشخاص قائمته) ---------- */
-function scopeOf(raw) { return String(raw) === 'company' ? 'company' : 'courier'; }
+const SCOPES = ['courier', 'employee', 'company'];
+function scopeOf(raw) {
+  const s = String(raw || '');
+  return SCOPES.indexOf(s) >= 0 ? s : 'courier';
+}
+/* نوع صاحب الأوراق -> نطاقه: المندوب مندوب، الشركة شركة، وأي حساب تاني موظف */
+const SUBJECT_SCOPE = { courier: 'courier', company: 'company', user: 'employee' };
 
 async function listDocTypes(ctx) {
   const { repo, user, query } = ctx;
@@ -1678,6 +1687,47 @@ async function dropSubjectFile(ctx, subject, typeId) {
       entity: 'document', entity_id: subject + ':' + typeId, from_value: row.file_name, ip
     });
   });
+}
+
+/* ---------- أوراق أي حد: المندوب والموظف والشركة ---------- */
+async function resolveSubject(repo, subject) {
+  const m = /^(courier|company|user):([A-Za-z0-9_-]+)$/.exec(String(subject || ''));
+  if (!m) throw bad('صاحب الأوراق غير معروف.');
+  const kind = m[1];
+  const id = m[2];
+  let row;
+  if (kind === 'courier') row = await repo.get('SELECT id, name FROM couriers WHERE id = ?', [id]);
+  else if (kind === 'company') row = await repo.get('SELECT id, name FROM companies WHERE id = ?', [id]);
+  else row = await repo.get('SELECT id, name, role FROM users WHERE id = ?', [id]);
+  if (!row) throw notFound('صاحب الأوراق غير موجود.');
+  return { subject: kind + ':' + id, scope: SUBJECT_SCOPE[kind], row, kind };
+}
+
+async function subjectDocuments(ctx) {
+  requirePerm(ctx.user, 'users.manage');
+  const s = await resolveSubject(ctx.repo, ctx.params.subject);
+  const out = await documentsFor(ctx.repo, s.subject, s.scope);
+  return { status: 200, body: { subject: s.subject, scope: s.scope, name: s.row.name, docs: out.docs, counts: out.counts } };
+}
+async function setSubjectDocStatus(ctx) {
+  requirePerm(ctx.user, 'users.manage');
+  const s = await resolveSubject(ctx.repo, ctx.params.subject);
+  const type = await requireSubjectType(ctx.repo, ctx.params.typeId, s.scope);
+  await writeSubjectDoc(ctx, s.subject, s.scope, type);
+  return subjectDocuments(ctx);
+}
+async function setSubjectDocFileEndpoint(ctx) {
+  requirePerm(ctx.user, 'users.manage');
+  const s = await resolveSubject(ctx.repo, ctx.params.subject);
+  const type = await requireSubjectType(ctx.repo, ctx.params.typeId, s.scope);
+  await writeSubjectFile(ctx, s.subject, type);
+  return subjectDocuments(ctx);
+}
+async function removeSubjectDocFileEndpoint(ctx) {
+  requirePerm(ctx.user, 'users.manage');
+  const s = await resolveSubject(ctx.repo, ctx.params.subject);
+  await dropSubjectFile(ctx, s.subject, ctx.params.typeId);
+  return subjectDocuments(ctx);
 }
 
 /* ---------- أوراق المندوب ---------- */
@@ -1976,6 +2026,7 @@ async function peoplePayload(repo) {
   const rows = await repo.all('SELECT u.*, j.name AS job_title, j.perms AS title_perms FROM users u LEFT JOIN job_titles j ON j.id = u.job_title_id ORDER BY u.role, u.name');
   const photos = await photoMapFor(repo);
   const docs = await docSummaryAll(repo, 'courier');
+  const empDocs = await docSummaryAll(repo, 'employee');
   const courierRows = await repo.all('SELECT id, zone, active FROM couriers');
   const cMap = new Map(courierRows.map((c) => [c.id, c]));
 
@@ -1993,7 +2044,9 @@ async function peoplePayload(repo) {
       zone: c ? (c.zone || null) : null,
       photoOwner: personOwner(r),
       photo: photos.get(personOwner(r)) || null,
-      docs: r.courier_id ? (docs.get('courier:' + r.courier_id) || docs.blank) : null
+      docs: r.courier_id
+        ? (docs.get('courier:' + r.courier_id) || docs.blank)
+        : (r.role === 'employee' ? (empDocs.get('user:' + r.id) || empDocs.blank) : null)
     };
   });
 
@@ -2038,6 +2091,7 @@ module.exports = {
   listDocTypes, createDocType, updateDocType, deleteDocType,
   courierDocuments, setCourierDoc, setCourierDocFile, removeCourierDocFile,
   peopleList, ceoPeople, personOwner,
+  subjectDocuments, setSubjectDocStatus, setSubjectDocFileEndpoint, removeSubjectDocFileEndpoint,
   listCompanies, createCompany, updateCompany, companyDetail, companyCreateShipment, setCompanyRate,
   companyDocuments, setCompanyDoc, setCompanyDocFile, removeCompanyDocFile
 };
