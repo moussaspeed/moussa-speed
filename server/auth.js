@@ -66,8 +66,9 @@ async function login(repo, { identifier, pin, ip, ua }) {
     return { status: 429, body: { error: 'TOO_MANY', message: 'محاولات كتير. جرّب تاني بعد ١٠ دقايق.' } };
   }
   const id = String(identifier || '').trim();
+  const mail = id.toLowerCase();
   const user = id
-    ? await repo.get('SELECT * FROM users WHERE active = 1 AND (phone = ? OR username = ?)', [id, id])
+    ? await repo.get('SELECT * FROM users WHERE active = 1 AND (phone = ? OR username = ? OR email = ?)', [id, id, mail])
     : null;
   const ok = !!user && verifyPin(pin, user.pin_hash);
   noteAttempt(identifier, ip, ok);
@@ -154,6 +155,7 @@ function publicUser(u) {
   return {
     id: u.id, role: u.role, name: u.name,
     phone: u.phone || null,
+    email: u.email || null,
     courierId: u.courier_id || null,
     merchantId: u.merchant_id || null,
     jobTitleId: u.job_title_id || null,
