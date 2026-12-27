@@ -280,6 +280,85 @@
     return api('/api/users/' + encodeURIComponent(id) + '/pin', { method: 'POST', body: { pin } });
   }
 
+  /* ---------- صور الناس ---------- */
+  function setRowPhoto(owner, photo) {
+    if (!db) return;
+    const parts = String(owner).split(':');
+    const kind = parts[0];
+    const id = parts[1];
+    if (kind === 'courier') { const c = db.couriers.find((x) => x.id === id); if (c) c.photo = photo; }
+    else if (kind === 'merchant') { const m = db.merchants.find((x) => x.id === id); if (m) m.photo = photo; }
+    if (db.me && db.me.photoOwner === owner) db.me.photo = photo;
+  }
+  async function setPhoto(owner, dataUrl) {
+    const r = await api('/api/photos/' + encodeURIComponent(owner), { method: 'PUT', body: { dataUrl } });
+    setRowPhoto(owner, r.photo);
+    return r.photo;
+  }
+  async function removePhoto(owner) {
+    const r = await api('/api/photos/' + encodeURIComponent(owner), { method: 'DELETE', body: {} });
+    setRowPhoto(owner, null);
+    return null;
+  }
+
+  /* ---------- الناس والأوراق ---------- */
+  async function people(ceo) {
+    return api(ceo ? '/api/ceo/people' : '/api/people');
+  }
+  async function docTypes(scope) {
+    const r = await api('/api/doc-types?scope=' + encodeURIComponent(scope || 'courier'));
+    return r.types || [];
+  }
+  async function createDocType(name, scope) {
+    const r = await api('/api/doc-types', { method: 'POST', body: { name, scope: scope || 'courier' } });
+    return r.type;
+  }
+  async function updateDocType(id, data) {
+    const r = await api('/api/doc-types/' + encodeURIComponent(id), { method: 'PATCH', body: data });
+    return r.type;
+  }
+  async function deleteDocType(id) {
+    return api('/api/doc-types/' + encodeURIComponent(id), { method: 'DELETE', body: {} });
+  }
+  const docBase = (kind, id) => (kind === 'company' ? '/api/companies/' : '/api/couriers/') + encodeURIComponent(id) + '/documents';
+  async function documents(kind, id) {
+    return api(docBase(kind, id));
+  }
+  async function setDocStatus(kind, id, typeId, status, note) {
+    return api(docBase(kind, id) + '/' + encodeURIComponent(typeId), { method: 'PATCH', body: { status, note: note || '' } });
+  }
+  async function attachDocFile(kind, id, typeId, dataUrl, filename) {
+    return api(docBase(kind, id) + '/' + encodeURIComponent(typeId) + '/file', { method: 'PUT', body: { dataUrl, filename } });
+  }
+  async function removeDocFile(kind, id, typeId) {
+    return api(docBase(kind, id) + '/' + encodeURIComponent(typeId) + '/file', { method: 'DELETE', body: {} });
+  }
+
+  /* ---------- الشركات المتعاقدة ---------- */
+  async function companies() {
+    return api('/api/companies');
+  }
+  async function companyDetail(id) {
+    return api('/api/companies/' + encodeURIComponent(id));
+  }
+  async function createCompany(data) {
+    const r = await api('/api/companies', { method: 'POST', body: data });
+    return r.company;
+  }
+  async function updateCompany(id, data) {
+    const r = await api('/api/companies/' + encodeURIComponent(id), { method: 'PATCH', body: data });
+    return r.company;
+  }
+  async function setCompanyRate(id, governorate, fee) {
+    const r = await api('/api/companies/' + encodeURIComponent(id) + '/rate', { method: 'PATCH', body: { governorate, fee } });
+    return r.rates || [];
+  }
+  async function companyShipment(id, data) {
+    const r = await api('/api/companies/' + encodeURIComponent(id) + '/shipments', { method: 'POST', body: data });
+    applyShipment(r.shipment);
+    return r.shipment;
+  }
+
   window.MS_STORE = {
     STATUS, STATUS_ORDER,
     boot, login, logout, pollChanges,
@@ -289,6 +368,9 @@
     statement, moneySummary, courierCash, reportHandover, createHandover, confirmHandover,
     users, createUser, updateUser, setUserPin, handovers,
     jobTitles, createJobTitle, updateJobTitle, deleteJobTitle,
-    payouts, createPayout, reversePayout
+    payouts, createPayout, reversePayout,
+    setPhoto, removePhoto, people, docTypes, createDocType, updateDocType, deleteDocType,
+    documents, setDocStatus, attachDocFile, removeDocFile,
+    companies, companyDetail, createCompany, updateCompany, setCompanyRate, companyShipment
   };
 })();
