@@ -251,6 +251,7 @@ const MIGRATIONS = [
   'ALTER TABLE users ADD COLUMN perms_override TEXT',
   'ALTER TABLE job_titles ADD COLUMN perms TEXT',
   'ALTER TABLE users ADD COLUMN email TEXT',
+  'CREATE UNIQUE INDEX IF NOT EXISTS ux_users_email ON users(email) WHERE email IS NOT NULL',
   'ALTER TABLE shipments ADD COLUMN company_id TEXT',
   'ALTER TABLE shipments ADD COLUMN company_order_ref TEXT'
 ];
