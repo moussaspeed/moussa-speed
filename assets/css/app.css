@@ -742,3 +742,108 @@ table.tbl tfoot td{padding:10px 12px;font-weight:800;border-top:1px solid var(--
   body.printing-doc .print-doc{page-break-after:avoid}
   .rc{min-height:auto;padding:6mm}
 }
+
+/* ===== صور الناس ===== */
+.av{display:inline-grid;place-items:center;flex:none;overflow:hidden;background:#0E1013;
+  border:1px solid var(--line);line-height:1}
+.av img{width:100%;height:100%;object-fit:cover;display:block}
+.av-init{background:linear-gradient(150deg,#2A3038,#1B1F25);color:var(--gold);font-weight:800}
+
+/* ===== تبويبات المجموعات ===== */
+.tabs{display:flex;gap:6px;overflow-x:auto;padding-bottom:2px;margin-bottom:12px;scrollbar-width:none}
+.tabs::-webkit-scrollbar{display:none}
+.tab{display:flex;align-items:center;gap:6px;padding:8px 13px;border-radius:11px;border:1px solid var(--line);
+  background:var(--surface);color:var(--muted);font-size:12.5px;font-weight:700;white-space:nowrap}
+.tab .c{font-size:11px;font-weight:800;color:var(--dim);background:var(--surface-3);border-radius:7px;padding:1px 6px}
+.tab.on{background:var(--gold-soft);border-color:var(--gold-line);color:var(--gold)}
+.tab.on .c{background:rgba(225,37,27,.18);color:var(--gold)}
+
+@media (max-width:430px){
+  .tabs{gap:4px}
+  .tab{padding:7px 7px;font-size:10.5px;gap:4px}
+  .tab .c{padding:1px 4px;font-size:9.5px}
+}
+
+/* ===== كارت الشخص ===== */
+.people{display:grid;gap:9px}
+.pcard{display:flex;align-items:center;gap:11px;width:100%;text-align:right;padding:11px 12px;
+  background:var(--surface);border:1px solid var(--line-soft);border-radius:13px;color:var(--text)}
+.pcard:hover{border-color:var(--line);background:var(--surface-2)}
+.pcard-main{min-width:0;flex:1}
+.pcard-name{font-size:13.5px;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pcard-sub{font-size:11px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px}
+.pcard-side{display:flex;flex-direction:column;align-items:flex-end;gap:4px;flex:none}
+.pcard .chev{color:var(--dim)}
+.doc-badge{font-size:10.5px;font-weight:800;padding:2px 7px;border-radius:7px;border:1px solid}
+.doc-badge.ok{color:var(--green);background:rgba(63,190,125,.12);border-color:rgba(63,190,125,.24)}
+.doc-badge.miss{color:var(--amber);background:rgba(233,180,76,.12);border-color:rgba(233,180,76,.26)}
+.doc-badge.none{color:var(--dim);background:var(--surface-3);border-color:var(--line)}
+
+/* ===== ورقة الشخص ===== */
+.sheet-top{display:flex;align-items:center;gap:12px;margin-bottom:12px}
+.sheet-name{font-size:16px;font-weight:800;line-height:1.3}
+.sheet-sub{font-size:11.5px;color:var(--muted);margin-top:2px}
+.sheet-sec{border-top:1px solid var(--line-soft);margin-top:12px;padding-top:11px}
+.sheet-sec h4{margin:0 0 8px;font-size:12px;font-weight:800;color:var(--text)}
+.kvline{display:flex;justify-content:space-between;gap:10px;font-size:12px;padding:4px 0}
+.kvline .k{color:var(--dim)}
+.kvline .v{font-weight:700;text-align:left;direction:ltr}
+.kvline .v.rtl{direction:rtl}
+.acts{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+
+/* ===== صفوف الأوراق ===== */
+.docrow{display:flex;align-items:center;gap:9px;padding:9px 10px;border:1px solid var(--line-soft);
+  border-radius:11px;background:var(--surface-2);margin-bottom:6px}
+.docrow-main{flex:1;min-width:0}
+.docrow-name{font-size:12.5px;font-weight:700}
+.docrow-meta{font-size:10.5px;color:var(--dim);margin-top:1px}
+.docrow .mini{display:flex;gap:5px;flex:none}
+.icon-mini{width:28px;height:28px;border-radius:8px;border:1px solid var(--line);background:var(--surface);
+  color:var(--muted);display:grid;place-items:center}
+.icon-mini svg{width:14px;height:14px}
+.icon-mini.on{color:var(--gold);border-color:var(--gold-line);background:var(--gold-soft)}
+
+/* ===== محرر الصورة ===== */
+.crop-wrap{display:grid;place-items:center;margin-bottom:10px}
+.crop-box{width:220px;height:220px;border-radius:14px;overflow:hidden;border:1px solid var(--line);background:#0B0D0F;touch-action:none}
+.crop-box canvas{width:100%;height:100%;display:block;cursor:grab}
+.crop-tools{display:flex;align-items:center;gap:9px;font-size:11.5px;color:var(--muted);margin-bottom:10px}
+.crop-tools input[type=range]{flex:1;accent-color:var(--gold)}
+.file-btn{position:relative;overflow:hidden}
+.file-btn input[type=file]{position:absolute;inset:0;opacity:0;font-size:100px;cursor:pointer}
+
+/* ===== الشاشة الصغيرة: الهيكل بيتحوّل لعمود واحد ===== */
+@media (max-width:900px){
+  .app{grid-template-columns:1fr}
+  .sidebar{position:sticky;top:0;z-index:40;flex-direction:row;align-items:center;gap:8px;
+    height:auto;min-height:0;padding:9px 12px;border-inline-end:0;border-bottom:1px solid var(--line-soft);overflow-x:auto}
+  .sidebar .brand{padding:0;margin:0;flex:none}
+  .sidebar .brand-logo{height:26px}
+  .sidebar .brand-sub{display:none}
+  .sidebar .nav{display:flex;flex-direction:row;align-items:center;gap:5px;margin:0;flex:1;overflow-x:auto;scrollbar-width:none}
+  .sidebar .nav::-webkit-scrollbar{display:none}
+  .nav-group{display:none}
+  .nav-item{padding:6px 9px;font-size:11.5px;white-space:nowrap}
+  .nav-item span{display:none}
+  .nav-item svg{width:16px;height:16px}
+  .nav-item.active span{display:inline}
+  .portal-card{display:none}
+  .side-user{margin:0;padding:0;border:0;flex:none}
+  .side-user .su-txt{display:none}
+  .topbar{padding:0 12px;gap:8px}
+  .topbar .top-search{display:none}
+  .topbar .crumbs{font-size:11px}
+  .page{padding:12px}
+  .page-head{flex-wrap:wrap}
+  .page-head .actions{margin-inline-start:0;width:100%;flex-wrap:wrap}
+  .page-head .actions .btn{flex:1 1 auto;justify-content:center;min-width:0}
+  .people .pcard-name,.people .pcard-sub{white-space:normal}
+  .pcard-side{max-width:44%}
+  .kvline{flex-wrap:wrap}
+  .kvline .v{text-align:right}
+  .g-4,.g-3,.g-2,.g-7-5{grid-template-columns:1fr}
+  .detail-head{flex-wrap:wrap}
+  .modal{max-width:100%}
+  .scrim{padding:10px}
+  .modal-tall .modal-body{max-height:64vh;overflow:auto}
+}
