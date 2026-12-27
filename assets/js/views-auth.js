@@ -11,10 +11,10 @@
     return '<div class="auth-wrap"><div class="auth-card">' +
       '<div class="auth-top">' + mark() + '</div>' +
       '<div class="auth-title">تسجيل الدخول</div>' +
-      '<div class="auth-sub">ادخل برقم الموبايل والرقم السري بتاعك</div>' +
+      '<div class="auth-sub">ادخل برقم الموبايل أو البريد الإلكتروني والرقم السري بتاعك</div>' +
       '<form id="loginForm" autocomplete="off">' +
-      '<label class="auth-field"><span>رقم الموبايل أو اسم المستخدم</span>' +
-      '<input id="lgId" class="inp" inputmode="text" autocomplete="username" placeholder="01xxxxxxxxx" dir="ltr"></label>' +
+      '<label class="auth-field"><span>رقم الموبايل أو البريد أو اسم المستخدم</span>' +
+      '<input id="lgId" class="inp" inputmode="text" autocomplete="username" placeholder="01xxxxxxxxx أو name@mail.com" dir="ltr"></label>' +
       '<label class="auth-field"><span>الرقم السري</span>' +
       '<input id="lgPin" class="inp" type="password" inputmode="numeric" autocomplete="current-password" placeholder="••••" dir="ltr"></label>' +
       '<div class="auth-err" id="lgErr"></div>' +
