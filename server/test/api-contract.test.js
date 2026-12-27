@@ -458,6 +458,301 @@ const H = require('./helpers');
     r = await admin.patch('/api/payouts/' + payoutId, { amount: 5 });
     H.check('a payout cannot be edited after the fact (no such route)', r.status === 404, r);
 
+    console.log('\n[photos]');
+    const jpegBytes = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]), Buffer.alloc(600, 7)]);
+    const jpegUrl = 'data:image/jpeg;base64,' + jpegBytes.toString('base64');
+    const pdfBytes = Buffer.concat([Buffer.from('%PDF-1.4\n'), Buffer.alloc(400, 3)]);
+    const pdfUrl = 'data:application/pdf;base64,' + pdfBytes.toString('base64');
+
+    r = await admin.put('/api/photos/courier:c1', { dataUrl: jpegUrl });
+    H.check('office sets a courier photo (200)', r.status === 200 && r.body.photo && r.body.photo.v, r);
+    const photoV = r.body.photo && r.body.photo.v;
+    r = await admin.get('/api/blobs/photo:courier:c1?v=' + photoV);
+    H.check('the photo is served back (200)', r.status === 200, r.status);
+    const rawRes = await fetch(base + '/api/blobs/photo:courier:c1', { headers: { cookie: admin.cookie } });
+    H.check('served as an image with a long cache', rawRes.status === 200 && rawRes.headers.get('content-type') === 'image/jpeg' &&
+      /max-age=31536000/.test(rawRes.headers.get('cache-control') || '') && !!rawRes.headers.get('etag'), rawRes.headers.get('cache-control'));
+    const bytesBack = Buffer.from(await rawRes.arrayBuffer());
+    H.check('the bytes come back exactly as stored', bytesBack.length === jpegBytes.length && bytesBack[0] === 0xff && bytesBack[1] === 0xd8, bytesBack.length);
+    const condRes = await fetch(base + '/api/blobs/photo:courier:c1', { headers: { cookie: admin.cookie, 'if-none-match': rawRes.headers.get('etag') } });
+    H.check('a repeat request answers 304', condRes.status === 304, condRes.status);
+
+    const bootPhotos = (await admin.get('/api/bootstrap')).body;
+    H.check('bootstrap carries the courier photo for every screen', !!bootPhotos.couriers.find((c) => c.id === 'c1').photo, null);
+    H.check('and the owner gets his own photo key', !!bootPhotos.me.photoOwner, bootPhotos.me.photoOwner);
+
+    r = await admin.put('/api/photos/courier:c1', { dataUrl: 'data:image/svg+xml;base64,' + Buffer.from('<svg/>').toString('base64') });
+    H.check('an SVG is refused as a photo (400)', r.status === 400, r);
+    r = await admin.put('/api/photos/courier:c1', { dataUrl: 'data:image/jpeg;base64,' + Buffer.alloc(300 * 1024, 1).toString('base64') });
+    H.check('an oversized photo is refused (413)', r.status === 413, r);
+    r = await admin.put('/api/photos/courier:nope', { dataUrl: jpegUrl });
+    H.check('an unknown person is refused (404)', r.status === 404, r);
+    r = await emp.put('/api/photos/courier:c1', { dataUrl: jpegUrl });
+    H.check('an employee without المستخدمين cannot change a photo (403)', r.status === 403, r);
+    r = await c2.get('/api/blobs/photo:courier:c1');
+    H.check('another courier cannot read that photo (403)', r.status === 403, r);
+    r = await c1.get('/api/blobs/photo:courier:c1');
+    H.check('but the courier himself can (200)', r.status === 200, r.status);
+    r = await m1.get('/api/blobs/photo:courier:c1');
+    H.check('a merchant cannot read it either (403)', r.status === 403, r);
+    r = await anon.get('/api/blobs/photo:courier:c1');
+    H.check('an anonymous visitor gets 401', r.status === 401, r);
+    r = await admin.put('/api/photos/user:u-admin', { dataUrl: jpegUrl });
+    H.check('the owner can have his own photo too (200)', r.status === 200, r);
+    r = await admin.put('/api/photos/merchant:m1', { dataUrl: jpegUrl });
+    H.check('and a merchant gets one (200)', r.status === 200, r);
+
+    console.log('\n[documents: the list he defines]');
+    r = await admin.post('/api/doc-types', { name: 'شهادة ميلاد' });
+    H.check('a required document is added (201)', r.status === 201 && r.body.type.name === 'شهادة ميلاد', r);
+    const dtCard = r.body.type.id;
+    r = await admin.post('/api/doc-types', { name: 'صحيفة الحالة الجنائية' });
+    const dtCriminal = r.body.type.id;
+    H.check('a second one is added', r.status === 201, r);
+    r = await admin.post('/api/doc-types', { name: 'صحيفة الحالة الجنائية' });
+    H.check('a duplicate name is refused (409)', r.status === 409, r);
+    r = await admin.patch('/api/doc-types/' + dtCriminal, { name: 'صحيفة الحالة الجنائية محدثة' });
+    H.check('a document can be renamed (200)', r.status === 200 && r.body.type.name === 'صحيفة الحالة الجنائية محدثة', r);
+    r = await emp.post('/api/doc-types', { name: 'عقد عمل' });
+    H.check('an employee without المستخدمين cannot define documents (403)', r.status === 403, r);
+
+    r = await admin.get('/api/couriers/c1/documents');
+    H.check('a courier starts with every document missing', r.status === 200 && r.body.docs.length >= 2 &&
+      r.body.docs.every((d) => d.status === 'missing') && r.body.counts.missing === r.body.counts.total, r.body.counts);
+
+    r = await admin.patch('/api/couriers/c1/documents/' + dtCard, { status: 'submitted' });
+    H.check('a document is marked submitted (200)', r.status === 200 && r.body.counts.submitted === 1 &&
+      r.body.counts.missing === r.body.counts.total - 1, r.body.counts);
+    r = await admin.patch('/api/couriers/c1/documents/' + dtCriminal, { status: 'rejected' });
+    H.check('a rejection needs a reason (400)', r.status === 400, r);
+    r = await admin.patch('/api/couriers/c1/documents/' + dtCriminal, { status: 'rejected', note: 'الصورة مش واضحة' });
+    H.check('a rejection with a reason is accepted (200)', r.status === 200 &&
+      r.body.docs.find((d) => d.typeId === dtCriminal).note === 'الصورة مش واضحة', r);
+    H.check('a rejected document still counts as missing', r.body.counts.missing === r.body.counts.total - 1 && r.body.counts.rejected === 1, r.body.counts);
+    r = await admin.patch('/api/couriers/c1/documents/' + dtCard, { status: 'not-a-status' });
+    H.check('an unknown status is refused (400)', r.status === 400, r);
+
+    r = await admin.put('/api/couriers/c1/documents/' + dtCard + '/file', { dataUrl: pdfUrl, filename: 'id-card.pdf' });
+    H.check('the actual file is attached (200)', r.status === 200 && r.body.docs.find((d) => d.typeId === dtCard).file, r);
+    const docFileUrl = r.body.docs.find((d) => d.typeId === dtCard).file.url;
+    const docRes = await fetch(base + docFileUrl, { headers: { cookie: admin.cookie } });
+    H.check('the file opens again later (200, pdf)', docRes.status === 200 && docRes.headers.get('content-type') === 'application/pdf', docRes.status);
+    H.check('and it is served as a download, not rendered inline', /attachment/.test(docRes.headers.get('content-disposition') || ''), docRes.headers.get('content-disposition'));
+    r = await emp.get(docFileUrl);
+    H.check('an employee without المستخدمين cannot open the file (403)', r.status === 403, r);
+    r = await c1.get(docFileUrl);
+    H.check('nor can the courier himself in this build (403)', r.status === 403, r);
+    r = await admin.put('/api/couriers/c1/documents/' + dtCard + '/file', { dataUrl: 'data:image/jpeg;base64,' + Buffer.from('not really a jpeg').toString('base64') });
+    H.check('a file whose bytes do not match its type is refused (400)', r.status === 400, r);
+    r = await admin.put('/api/couriers/c1/documents/' + dtCard + '/file', { dataUrl: 'data:image/jpeg;base64,' + Buffer.alloc(2 * 1024 * 1024, 1).toString('base64') });
+    H.check('an oversized document is refused (413)', r.status === 413, r);
+
+    const bootDocs = (await admin.get('/api/bootstrap')).body;
+    const c1Row = bootDocs.couriers.find((c) => c.id === 'c1');
+    H.check('the courier card carries how many papers are missing', c1Row.docs && c1Row.docs.missing === c1Row.docs.total - 1, c1Row.docs);
+    const empBootDocs = (await emp.get('/api/bootstrap')).body;
+    H.check('an employee without المستخدمين sees no paperwork counts', !empBootDocs.couriers.find((c) => c.id === 'c1').docs, null);
+
+    console.log('\n[his page: nobody else gets in]');
+    r = await anon.get('/api/ceo/people');
+    H.check('anonymous is refused (401)', r.status === 401, r);
+    r = await c1.get('/api/ceo/people');
+    H.check('a courier is refused (403)', r.status === 403, r);
+    r = await m1.get('/api/ceo/people');
+    H.check('a merchant is refused (403)', r.status === 403, r);
+    r = await admin.get('/api/ceo/people');
+    H.check('the owner gets his page (200)', r.status === 200 && r.body.ceo === true, r.status);
+    H.check('with people grouped and counted', r.body.counts.couriers > 0 && r.body.counts.employees > 0 && r.body.counts.merchants > 0, r.body.counts);
+
+    const ALL = ['shipments.view', 'shipments.create', 'shipments.status', 'couriers.view', 'merchants.view',
+      'pickups.manage', 'money.view', 'money.handover', 'rates.manage', 'users.manage', 'audit.view'];
+    const MGMT = ALL.filter((k) => k !== 'users.manage');
+
+    /* مدير مكتب: كل حاجة ما عدا المستخدمين */
+    r = await admin.post('/api/job-titles', { name: 'مدير مكتب (اختبار)', perms: MGMT });
+    const mgrTitle = r.body.title.id;
+    r = await admin.post('/api/users', { role: 'employee', name: 'مدير المكتب', phone: '01099990041', pin: '4455', jobTitleId: mgrTitle });
+    const mgr = H.client(base);
+    r = await mgr.post('/api/auth/login', { identifier: '01099990041', pin: '4455' });
+    H.check('the office manager signs in', r.status === 200, r.status);
+    r = await mgr.get('/api/ceo/people');
+    H.check('the office manager is refused his page (403)', r.status === 403, r);
+    r = await mgr.get('/api/people');
+    H.check('and is refused the people feed too (403)', r.status === 403, r);
+    r = await mgr.get('/api/couriers/c1/documents');
+    H.check('and refused the paperwork (403)', r.status === 403, r);
+    r = await mgr.put('/api/photos/courier:c1', { dataUrl: jpegUrl });
+    H.check('and refused to change a photo (403)', r.status === 403, r);
+
+    /* حساب تاني بكل المفاتيح مفتوحة */
+    r = await admin.post('/api/job-titles', { name: 'كل الصلاحيات (اختبار)', perms: ALL });
+    const allTitle = r.body.title.id;
+    r = await admin.post('/api/users', { role: 'employee', name: 'كل الصلاحيات', phone: '01099990042', pin: '6677', jobTitleId: allTitle });
+    const bossId = r.body.user.id;
+    const boss = H.client(base);
+    r = await boss.post('/api/auth/login', { identifier: '01099990042', pin: '6677' });
+    const bossBoot = (await boss.get('/api/bootstrap')).body;
+    H.check('the second account signs in with all 11 switches', r.status === 200 && bossBoot.me.perms.length === 11, bossBoot.me && bossBoot.me.perms.length);
+    r = await boss.get('/api/ceo/people');
+    H.check('a second account with every switch on is still refused his page (403)', r.status === 403, r);
+    r = await boss.get('/api/people');
+    H.check('but it can use the ordinary users screen (200)', r.status === 200, r.status);
+    r = await boss.get('/api/blobs/photo:courier:c1');
+    H.check('it can read a courier photo as part of normal work (200)', r.status === 200, r.status);
+    r = await admin.patch('/api/users/' + bossId, { permsOverride: { 'users.manage': true } });
+    r = await boss.get('/api/ceo/people');
+    H.check('a personal grant on top of that changes nothing (403)', r.status === 403, r);
+    const adminId = (await admin.get('/api/me')).body.user.id;
+    r = await admin.patch('/api/users/' + adminId, { jobTitleId: ceoTitle.id });
+    H.check('the owner account stays admin whatever its position', (await admin.get('/api/ceo/people')).status === 200, null);
+
+    console.log('\n[photos and paperwork are audited]');
+    const auditNew = (await admin.get('/api/audit?limit=400')).body.entries;
+    H.check('setting a photo is audited', auditNew.some((e) => e.action === 'photo_set'), null);
+    H.check('adding a document to the list is audited', auditNew.some((e) => e.action === 'doc_type_create'), null);
+    H.check('a courier document status change is audited', auditNew.some((e) => e.action === 'courier_doc_status' && e.detail && e.detail.doc), null);
+    H.check('attaching the file is audited', auditNew.some((e) => e.action === 'courier_doc_file'), null);
+
+    r = await admin.del('/api/doc-types/' + dtCard);
+    H.check('removing a document from the list works (200)', r.status === 200, r);
+    r = await admin.get('/api/couriers/c1/documents');
+    H.check('and its file and statuses go with it', r.status === 200 && !r.body.docs.some((d) => d.typeId === dtCard), r.body.docs);
+    r = await admin.get(docFileUrl);
+    H.check('the removed file is no longer served (404)', r.status === 404, r);
+
+    console.log('\n[contracted companies: their own entity]');
+    r = await admin.post('/api/companies', {
+      name: 'أوديت النيل', legalName: 'شركة النيل للتجارة ش.م.م', contactName: 'أ. هشام',
+      phone: '0223456789', address: '٢٣ شارع الجلاء، القاهرة', contractStatus: 'contracted',
+      signedAt: '2026-12-01', terms: 'توزيع أوردرات داخل القاهرة والجيزة، التحصيل خلال ٧ أيام'
+    });
+    H.check('a contracted company is created (201)', r.status === 201 && r.body.company.contractStatus === 'contracted', r);
+    const coId = r.body.company && r.body.company.id;
+    H.check('it keeps the legal name and the contact person', r.body.company.legalName === 'شركة النيل للتجارة ش.م.م' && r.body.company.contactName === 'أ. هشام', r.body.company);
+    r = await admin.post('/api/companies', { name: 'شركة تانية', contractStatus: 'weird' });
+    H.check('an unknown contract status falls back to متوقع', r.status === 201 && r.body.company.contractStatus === 'expected', r.body.company && r.body.company.contractStatus);
+    const co2 = r.body.company.id;
+    r = await emp.post('/api/companies', { name: 'شركة موظف' });
+    H.check('an employee without المستخدمين cannot create a company (403)', r.status === 403, r);
+    r = await mgr.get('/api/companies');
+    H.check('the office manager cannot list the companies (403)', r.status === 403, r);
+    r = await anon.get('/api/companies');
+    H.check('anonymous gets 401', r.status === 401, r);
+
+    r = await admin.patch('/api/companies/' + co2, { contractStatus: 'suspended', terms: 'مؤجل لحد ما يتفقوا' });
+    H.check('the contract status can change to موقوف (200)', r.status === 200 && r.body.company.contractStatus === 'suspended', r);
+
+    r = await admin.post('/api/doc-types', { name: 'ترخيص مزاولة', scope: 'company' });
+    H.check('companies get their own paperwork list (201)', r.status === 201 && r.body.type.scope === 'company', r);
+    const dtCR = r.body.type.id;
+    r = await admin.post('/api/doc-types', { name: 'شهادة ضريبية', scope: 'company' });
+    const dtTax = r.body.type.id;
+    r = await admin.get('/api/doc-types?scope=company');
+    H.check('the company list holds only company papers', r.status === 200 && r.body.types.length >= 2 &&
+      r.body.types.every((t) => t.id === dtCR || t.id === dtTax || t.id.indexOf('dtseed') === 0), r.body.types);
+    r = await admin.get('/api/doc-types?scope=courier');
+    H.check('and the courier list is separate from it', r.status === 200 && r.body.types.every((t) => t.id !== dtCR), r.body.types);
+
+    r = await admin.get('/api/companies/' + coId + '/documents');
+    H.check('a company starts with its papers missing', r.status === 200 && r.body.counts.total >= 2 &&
+      r.body.counts.missing === r.body.counts.total, r.body.counts);
+    r = await admin.patch('/api/companies/' + coId + '/documents/' + dtCR, { status: 'submitted' });
+    H.check('a company paper is marked submitted (200)', r.status === 200 && r.body.counts.submitted === 1, r.body.counts);
+    r = await admin.put('/api/companies/' + coId + '/documents/' + dtCR + '/file', { dataUrl: pdfUrl, filename: 'commercial-register.pdf' });
+    H.check('and its file is attached (200)', r.status === 200 && r.body.docs.find((d) => d.typeId === dtCR).file, r);
+    const coFileUrl = r.body.docs.find((d) => d.typeId === dtCR).file.url;
+    const coFileRes = await fetch(base + coFileUrl, { headers: { cookie: admin.cookie } });
+    H.check('the company file opens again later (200)', coFileRes.status === 200, coFileRes.status);
+    r = await admin.get('/api/companies');
+    H.check('the company card carries what is still missing', r.status === 200 &&
+      r.body.companies.find((c) => c.id === coId).docs.missing === r.body.companies.find((c) => c.id === coId).docs.total - 1,
+      r.body.companies && r.body.companies.map((c) => c.docs));
+
+    r = await admin.put('/api/photos/company:' + coId, { dataUrl: jpegUrl });
+    H.check('a company gets a photo too (200)', r.status === 200, r);
+    r = await admin.get('/api/companies/' + coId);
+    H.check('and it shows on its record', r.status === 200 && !!r.body.company.photo, r.body.company && r.body.company.photo);
+
+    r = await admin.patch('/api/companies/' + coId + '/rate', { governorate: 'القاهرة', fee: 42 });
+    H.check('an agreed rate is set for the company (200)', r.status === 200 && r.body.rates.find((g) => g.name === 'القاهرة').fee === 42, r.body.rates && r.body.rates.slice(0, 3));
+    r = await admin.patch('/api/companies/' + coId + '/rate', { governorate: 'محلة مش موجودة', fee: 10 });
+    H.check('an unknown governorate is refused (404)', r.status === 404, r);
+
+    r = await admin.post('/api/companies/' + coId + '/shipments', {
+      orderRef: 'AUD-1042', customerName: 'عميل الشركة الأول', phone: '01055556666',
+      governorate: 'القاهرة', area: 'المعادي', address: '١٢ شارع ٩، المعادي', payment: 'cod', cod: 700, pieces: 2, item: 'مستندات'
+    });
+    H.check('an order from the company becomes a shipment (201)', r.status === 201 && r.body.shipment.companyId === coId, r);
+    const coShip = r.body.shipment;
+    H.check('the fee comes from the company agreement, not the client', coShip.fee === 42, coShip.fee);
+    H.check('and it is not dressed up as a merchant shipment', coShip.merchantId === null && coShip.companyOrderRef === 'AUD-1042', { m: coShip.merchantId, ref: coShip.companyOrderRef });
+    H.check('the shipment names the company it came from', coShip.companyName === 'أوديت النيل', coShip.companyName);
+    r = await admin.post('/api/companies/' + coId + '/shipments', {
+      orderRef: 'AUD-1042', customerName: 'عميل تاني', phone: '01055557777',
+      governorate: 'القاهرة', area: 'وسط البلد', address: '٥ شارع قصر النيل', payment: 'cod', cod: 300, pieces: 1
+    });
+    const coShip2 = r.body.shipment;
+    r = await admin.post('/api/companies/' + coId + '/shipments', {
+      orderRef: 'AUD-1043', customerName: 'عميل تالت', phone: '01055558888',
+      governorate: 'الجيزة', area: 'الدقي', address: '٨ شارع التحرير', payment: 'prepaid', pieces: 1
+    });
+    H.check('a second order is taken too', r.status === 201 && r.body.shipment.payment === 'prepaid', r.status);
+
+    r = await admin.get('/api/companies/' + coId);
+    H.check('his page groups the company shipments into its orders', r.status === 200 && r.body.orders.length === 2 && r.body.totals.shipments === 3, r.body.totals);
+    const audOrder = r.body.orders.find((o) => o.ref === 'AUD-1042');
+    H.check('an order shows how many parcels it carried', audOrder && audOrder.count === 2 && audOrder.shipments.length === 2, audOrder && audOrder.count);
+    H.check('and what was collected on it', audOrder && audOrder.collected === 0, audOrder && audOrder.collected);
+
+    const adminBootCo = (await admin.get('/api/bootstrap')).body;
+    const seen = adminBootCo.shipments.find((s) => s.id === coShip.id);
+    H.check('the company shipment sits in the shipments list with its company', seen && seen.companyName === 'أوديت النيل', seen && seen.companyName);
+
+    r = await admin.patch('/api/shipments/' + coShip.id + '/status', { status: 'delivered' });
+    H.check('a company shipment moves through the same statuses (200)', r.status === 200 && r.body.shipment.status === 'delivered', r.status);
+    r = await admin.get('/api/companies/' + coId);
+    H.check('and the order shows it delivered', r.body.orders.find((o) => o.ref === 'AUD-1042').delivered === 1, null);
+    r = await admin.get('/api/companies');
+    H.check('the company card counts its orders', r.body.companies.find((c) => c.id === coId).orders === 3, null);
+
+    const auditCo = (await admin.get('/api/audit?limit=400')).body.entries;
+    H.check('creating a company is audited', auditCo.some((e) => e.action === 'company_create'), null);
+    H.check('changing the contract is audited', auditCo.some((e) => e.action === 'company_update'), null);
+    H.check('an agreed rate change is audited', auditCo.some((e) => e.action === 'company_rate_change'), null);
+    H.check('a company order is audited as a shipment from a company', auditCo.some((e) => e.action === 'shipment_create' && e.detail && e.detail.source === 'company'), null);
+
+    r = await admin.del('/api/doc-types/' + dtTax);
+    H.check('a company paper can be removed from the list (200)', r.status === 200, r);
+
+    console.log('\n[his email as the way in]');
+    r = await admin.patch('/api/users/' + adminId, { email: 'Abdullah@MoussaSpeed.com' });
+    H.check('the owner sets an email on his account (200)', r.status === 200 && r.body.user.email === 'abdullah@moussaspeed.com', r.body.user && r.body.user.email);
+    const byMail = H.client(base);
+    r = await byMail.post('/api/auth/login', { identifier: 'abdullah@moussaspeed.com', pin: '1234' });
+    H.check('he signs in with the email and his PIN (200)', r.status === 200 && r.body.user.role === 'admin', r.status);
+    H.check('and reaches his page that way too', (await byMail.get('/api/ceo/people')).status === 200, null);
+    const byPhone = H.client(base);
+    r = await byPhone.post('/api/auth/login', { identifier: '01000000000', pin: '1234' });
+    H.check('his phone still signs in as before (200)', r.status === 200, r.status);
+    r = await anon.post('/api/auth/login', { identifier: 'abdullah@moussaspeed.com', pin: '0000' });
+    H.check('a wrong PIN by email is still refused (401)', r.status === 401, r.status);
+    r = await admin.patch('/api/users/' + adminId, { email: 'not-an-email' });
+    H.check('a malformed email is refused (400)', r.status === 400, r);
+    r = await admin.patch('/api/users/' + bossId, { email: 'abdullah@moussaspeed.com' });
+    H.check('a second account cannot take the same email (409)', r.status === 409, r);
+    r = await boss.patch('/api/users/' + bossId, { email: 'boss@moussaspeed.com' });
+    H.check('an employee with المستخدمين cannot set an email (403)', r.status === 403, r);
+    const auditMail = (await admin.get('/api/audit?limit=60')).body.entries;
+    H.check('the email change is audited with before and after', auditMail.some((e) => e.action === 'user_email_change' && e.to === 'abdullah@moussaspeed.com'), null);
+    r = await admin.patch('/api/users/' + bossId, { email: 'boss@moussaspeed.com' });
+    H.check('another account can have its own email (200)', r.status === 200 && r.body.user.email === 'boss@moussaspeed.com', r);
+    r = await boss.get('/api/ceo/people');
+    H.check('but an email on another account never opens his page (403)', r.status === 403, r);
+    r = await admin.patch('/api/users/' + bossId, { email: null });
+    H.check('an email can be cleared again (200)', r.status === 200 && r.body.user.email === null, r);
+    r = await admin.post('/api/users', { role: 'employee', name: 'موظف ببريد', phone: '01099990051', pin: '9911', email: 'second@moussaspeed.com' });
+    H.check('an account can be created with an email (201)', r.status === 201 && r.body.user.email === 'second@moussaspeed.com', r);
+
     console.log('\n[transport guards]');
     r = await admin.post('/api/shipments/bulk-status', JSON.stringify({ ids: [], status: 'ready' }), { 'content-type': 'text/plain' });
     H.check('non-JSON content type is refused (415)', r.status === 415, r);
