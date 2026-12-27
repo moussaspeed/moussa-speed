@@ -5,7 +5,7 @@ CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY,
   role TEXT NOT NULL,
   name TEXT NOT NULL,
-  phone TEXT, username TEXT,
+  phone TEXT, username TEXT, email TEXT,
   pin_hash TEXT NOT NULL,
   courier_id TEXT, merchant_id TEXT, job_title_id TEXT, perms_override TEXT,
   active SMALLINT NOT NULL DEFAULT 1,
@@ -14,6 +14,7 @@ CREATE TABLE IF NOT EXISTS users (
 CREATE TABLE IF NOT EXISTS job_titles (id TEXT PRIMARY KEY, name TEXT NOT NULL, sort INTEGER NOT NULL DEFAULT 0, perms TEXT);
 CREATE UNIQUE INDEX IF NOT EXISTS ux_users_phone ON users(phone) WHERE phone IS NOT NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS ux_users_username ON users(username) WHERE username IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS ux_users_email ON users(email) WHERE email IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS sessions (
   token TEXT PRIMARY KEY, user_id TEXT NOT NULL,
@@ -27,7 +28,7 @@ CREATE TABLE IF NOT EXISTS couriers (id TEXT PRIMARY KEY, name TEXT NOT NULL, ph
 
 CREATE TABLE IF NOT EXISTS shipments (
   id TEXT PRIMARY KEY,
-  merchant_id TEXT, courier_id TEXT,
+  merchant_id TEXT, courier_id TEXT, company_id TEXT, company_order_ref TEXT,
   customer_name TEXT NOT NULL, phone TEXT NOT NULL,
   governorate TEXT NOT NULL, area TEXT, address TEXT NOT NULL,
   payment TEXT NOT NULL, cod INTEGER NOT NULL DEFAULT 0, fee INTEGER NOT NULL DEFAULT 0,
@@ -88,3 +89,60 @@ CREATE TABLE IF NOT EXISTS handovers (
   note TEXT
 );
 CREATE INDEX IF NOT EXISTS ix_handovers_courier ON handovers(courier_id, reported_at);
+
+/* ---------- صور الأشخاص والأوراق (البايتات في القاعدة — القرص المؤقت بيتفضّى) ---------- */
+CREATE TABLE IF NOT EXISTS blobs (
+  id TEXT PRIMARY KEY,
+  mime TEXT NOT NULL,
+  bytes BYTEA NOT NULL,
+  byte_size INTEGER NOT NULL,
+  filename TEXT,
+  etag TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  updated_by TEXT
+);
+
+CREATE TABLE IF NOT EXISTS document_types (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  scope TEXT NOT NULL DEFAULT 'courier',
+  sort INTEGER NOT NULL DEFAULT 0,
+  active SMALLINT NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS subject_documents (
+  subject TEXT NOT NULL,
+  type_id TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'missing',
+  note TEXT,
+  at TEXT,
+  by_user_id TEXT,
+  by_name TEXT,
+  file_id TEXT,
+  file_name TEXT,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (subject, type_id)
+);
+
+/* ---------- الشركات المتعاقدة: كيان مستقل عن التجار ---------- */
+CREATE TABLE IF NOT EXISTS companies (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  legal_name TEXT,
+  contact_name TEXT,
+  phone TEXT,
+  address TEXT,
+  contract_status TEXT NOT NULL DEFAULT 'expected',
+  contract_signed_at TEXT,
+  contract_terms TEXT,
+  active SMALLINT NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS company_rates (
+  company_id TEXT NOT NULL,
+  governorate TEXT NOT NULL,
+  fee INTEGER NOT NULL,
+  PRIMARY KEY (company_id, governorate)
+);
