@@ -1,5 +1,6 @@
 /* واجهة الـ API — كل التحقق والصلاحيات على السيرفر */
 'use strict';
+const crypto = require('node:crypto');
 const A = require('./auth');
 const TZ = require('./tz');
 const { hashPin } = require('./seed');
@@ -45,10 +46,13 @@ async function historyFor(repo, ids) {
   return map;
 }
 
-function shipJson(r, hist) {
+function shipJson(r, hist, companyName) {
   return {
     id: r.id,
     merchantId: r.merchant_id,
+    companyId: r.company_id || null,
+    companyOrderRef: r.company_order_ref || '',
+    companyName: companyName || '',
     courierId: r.courier_id,
     customerName: r.customer_name,
     phone: r.phone,
@@ -70,17 +74,28 @@ function shipJson(r, hist) {
   };
 }
 
+async function companyNames(repo, rows) {
+  const ids = Array.from(new Set(rows.map((r) => r.company_id).filter(Boolean)));
+  const map = new Map();
+  if (!ids.length) return map;
+  const cs = await repo.all('SELECT id, name FROM companies WHERE id IN (' + ids.map(() => '?').join(',') + ')', ids);
+  cs.forEach((c) => map.set(c.id, c.name));
+  return map;
+}
+
 async function listShipments(repo, where, params) {
   const rows = await repo.all('SELECT * FROM shipments ' + (where ? 'WHERE ' + where : '') + ' ORDER BY created_at DESC', params || []);
   const hist = await historyFor(repo, rows.map((r) => r.id));
-  return rows.map((r) => shipJson(r, hist.get(r.id) || []));
+  const names = await companyNames(repo, rows);
+  return rows.map((r) => shipJson(r, hist.get(r.id) || [], names.get(r.company_id) || ''));
 }
 
 async function oneShipment(repo, id) {
   const r = await repo.get('SELECT * FROM shipments WHERE id = ?', [id]);
   if (!r) return null;
   const hist = await historyFor(repo, [id]);
-  return shipJson(r, hist.get(id) || []);
+  const names = await companyNames(repo, [r]);
+  return shipJson(r, hist.get(id) || [], names.get(r.company_id) || '');
 }
 
 /* ---------- نطاق الرؤية حسب الدور ---------- */
@@ -165,12 +180,21 @@ async function bootstrap(ctx) {
   const shipments = seesShipments ? await listShipments(repo, sc.where, sc.params) : [];
   const governorates = (await repo.all('SELECT name, fee FROM governorates ORDER BY sort')).map((g) => ({ name: g.name, fee: Number(g.fee) }));
 
+  /* الصور: خريطة واحدة لكل الناس، وكل صف بياخد صورته منها */
+  const photos = await photoMapFor(repo);
+  const canDocs = user.role === 'admin' || can('users.manage');
+
   let couriers = [];
   if (can('couriers.view')) {
     couriers = await repo.all('SELECT id, name, phone, zone FROM couriers WHERE active = 1 ORDER BY id');
   } else if (user.role === 'courier') {
     couriers = await repo.all('SELECT id, name, phone, zone FROM couriers WHERE id = ?', [user.courier_id]);
   }
+  if (couriers.length && canDocs) {
+    const summary = await docSummaryAll(repo, 'courier');
+    couriers.forEach((c) => { c.docs = summary.get('courier:' + c.id) || summary.blank; });
+  }
+  couriers.forEach((c) => { c.photo = photos.get('courier:' + c.id) || null; });
 
   let merchants;
   if (user.role === 'merchant') {
@@ -180,12 +204,15 @@ async function bootstrap(ctx) {
   } else {
     merchants = [];
   }
+  merchants.forEach((m) => { m.photo = photos.get('merchant:' + m.id) || null; });
 
+  const owner = personOwner(user);
   return {
     status: 200,
     body: {
       me: Object.assign(A.publicUser(user), (user.role === 'employee' || user.role === 'admin')
-        ? { jobTitle: await jobTitleName(repo, user.job_title_id) } : {}),
+        ? { jobTitle: await jobTitleName(repo, user.job_title_id) } : {},
+        { photoOwner: owner, photo: photos.get(owner) || null }),
       company: { name: 'موسى سبيد', latin: 'MOUSSA SPEED', phone: '01000000000' },
       governorates, merchants, couriers, shipments,
       serverTime: new Date().toISOString()
@@ -889,12 +916,14 @@ async function moneySummary(ctx) {
   const dayEnd = TZ.dayEndIso(day);
 
   const couriers = await repo.all('SELECT id, name, phone, zone FROM couriers WHERE active = 1 ORDER BY id');
+  const photos = await photoMapFor(repo);
   const courierRows = [];
   for (const c of couriers) {
     const held = await courierHeld(repo, c.id);
     const rep = await repo.get("SELECT COALESCE(SUM(amount),0) AS a, COUNT(*) AS n FROM handovers WHERE courier_id = ? AND status = 'reported'", [c.id]);
     courierRows.push({
       id: c.id, name: c.name, phone: c.phone, zone: c.zone,
+      photo: photos.get('courier:' + c.id) || null,
       held: held.amount, heldCount: held.count,
       reported: Number(rep.a), reportedCount: Number(rep.n)
     });
@@ -995,7 +1024,26 @@ async function ensureDefaults(repo) {
       r.perms = JSON.stringify(perms);
     }
   }
-  /* حساب صاحب الشركة بياخد مسمى CEO لحد ما هو يغيّره بنفسه */
+  /* قائمة أوراق افتراضية أول مرة — هو بيغيّرها زي ما يحب */
+  const docCount = await repo.get('SELECT COUNT(*) AS n FROM document_types');
+  if (!Number(docCount.n)) {
+    const seeds = [
+      ['بطاقة الرقم القومي', 'courier'],
+      ['فيش جنائي', 'courier'],
+      ['عقد عمل', 'courier'],
+      ['السجل التجاري', 'company'],
+      ['البطاقة الضريبية', 'company'],
+      ['عقد التوريد', 'company']
+    ];
+    for (let i = 0; i < seeds.length; i++) {
+      try {
+        await repo.run('INSERT INTO document_types (id, name, scope, sort, active, created_at) VALUES (?,?,?,?,1,?)',
+          ['dtseed' + (i + 1), seeds[i][0], seeds[i][1], i + 1, new Date().toISOString()]);
+      } catch (e) { /* موجود */ }
+    }
+  }
+
+  /* حساب صاحب الشركة بياخد مسمى CEO لحد ما هو بيغيّره بنفسه */
   const ceo = rows.find((r) => r.name === 'CEO');
   if (ceo) await repo.run("UPDATE users SET job_title_id = ? WHERE role = 'admin' AND job_title_id IS NULL", [ceo.id]);
   return rows;
@@ -1078,7 +1126,7 @@ async function deleteJobTitle(ctx) {
 function userJson(r) {
   return {
     id: r.id, role: r.role, name: r.name,
-    phone: r.phone || null, username: r.username || null,
+    phone: r.phone || null, username: r.username || null, email: r.email || null,
     courierId: r.courier_id || null, merchantId: r.merchant_id || null,
     jobTitleId: r.job_title_id || null, jobTitle: r.job_title || null,
     perms: effectivePerms(r), permsOverride: parseOverride(r.perms_override),
@@ -1095,6 +1143,20 @@ function driftOf(r) {
   const added = eff.filter((k) => base.indexOf(k) < 0);
   const removed = base.filter((k) => eff.indexOf(k) < 0);
   return added.map((k) => ({ key: k, state: 'added' })).concat(removed.map((k) => ({ key: k, state: 'removed' })));
+}
+
+/* البريد: بيتخزن lowercase، ومفيش اتنين بنفس البريد */
+function validEmail(raw) {
+  const e = String(raw || '').trim().toLowerCase();
+  if (!/^[^\s@]{1,64}@[^\s@.]+(\.[^\s@.]+)+$/.test(e) || e.length > 120) throw bad('البريد الإلكتروني غير صحيح');
+  return e;
+}
+async function emailTaken(repo, email, exceptId) {
+  if (!email) return false;
+  const row = exceptId
+    ? await repo.get('SELECT id FROM users WHERE email = ? AND id <> ?', [email, exceptId])
+    : await repo.get('SELECT id FROM users WHERE email = ?', [email]);
+  return !!row;
 }
 
 function validPin(pin) {
@@ -1130,9 +1192,11 @@ async function createUser(ctx) {
   const clash = await repo.get('SELECT id FROM users WHERE phone = ? OR username = ?', [login, login]);
   if (clash) throw conflict('LOGIN_TAKEN', 'الدخول ده مستخدم بالفعل');
 
-  if ((b.jobTitleId !== undefined || b.permsOverride !== undefined) && user.role !== 'admin') {
-    throw forbidden('تعيين الوظيفة أو تعديل صلاحيات الشخص لصاحب الحساب بس.');
+  if ((b.jobTitleId !== undefined || b.permsOverride !== undefined || b.email !== undefined) && user.role !== 'admin') {
+    throw forbidden('تعيين الوظيفة أو البريد أو تعديل صلاحيات الشخص لصاحب الحساب بس.');
   }
+  const email = b.email ? validEmail(b.email) : null;
+  if (email && (await emailTaken(repo, email))) throw conflict('EMAIL_TAKEN', 'البريد ده مستخدم بالفعل');
   let permsOverride = null;
   if (role === 'employee' && b.permsOverride && typeof b.permsOverride === 'object') {
     permsOverride = JSON.stringify(parseOverride(JSON.stringify(b.permsOverride)));
@@ -1151,27 +1215,27 @@ async function createUser(ctx) {
     let courierId = null, merchantId = null, userId;
     if (role === 'employee') {
       userId = 'u-emp' + Date.now().toString(36).slice(-5);
-      await t.run('INSERT INTO users (id, role, name, phone, username, pin_hash, courier_id, merchant_id, job_title_id, perms_override, active, created_at) VALUES (?,?,?,?,NULL,?,NULL,NULL,?,?,1,?)',
-        [userId, 'employee', name, login, hashPin(pin), jobTitleId, permsOverride, now]);
+      await t.run('INSERT INTO users (id, role, name, phone, username, email, pin_hash, courier_id, merchant_id, job_title_id, perms_override, active, created_at) VALUES (?,?,?,?,NULL,?,?,NULL,NULL,?,?,1,?)',
+        [userId, 'employee', name, login, email, hashPin(pin), jobTitleId, permsOverride, now]);
     } else if (role === 'courier') {
       const max = await t.get("SELECT COALESCE(MAX(CAST(substr(id, 2) AS INTEGER)), 0) AS m FROM couriers WHERE id LIKE 'c%'");
       courierId = 'c' + (Number(max.m) + 1);
       await t.run('INSERT INTO couriers (id, name, phone, zone, active) VALUES (?,?,?,?,1)', [courierId, name, login, str(b.zone || '', 0, 60, 'المنطقة')]);
       userId = 'u-' + courierId;
-      await t.run('INSERT INTO users (id, role, name, phone, username, pin_hash, courier_id, merchant_id, active, created_at) VALUES (?,?,?,?,NULL,?,?,NULL,1,?)',
-        [userId, 'courier', name, login, hashPin(pin), courierId, now]);
+      await t.run('INSERT INTO users (id, role, name, phone, username, email, pin_hash, courier_id, merchant_id, active, created_at) VALUES (?,?,?,?,NULL,?,?,?,NULL,1,?)',
+        [userId, 'courier', name, login, email, hashPin(pin), courierId, now]);
     } else {
       const max = await t.get("SELECT COALESCE(MAX(CAST(substr(id, 2) AS INTEGER)), 0) AS m FROM merchants WHERE id LIKE 'm%'");
       merchantId = 'm' + (Number(max.m) + 1);
       await t.run('INSERT INTO merchants (id, name, phone, created_at) VALUES (?,?,?,?)', [merchantId, name, str(b.phone2 || '', 0, 20, 'تليفون'), now]);
       userId = 'u-' + merchantId;
-      await t.run('INSERT INTO users (id, role, name, phone, username, pin_hash, courier_id, merchant_id, active, created_at) VALUES (?,?,?,NULL,?,?,NULL,?,1,?)',
-        [userId, 'merchant', name, login, hashPin(pin), merchantId, now]);
+      await t.run('INSERT INTO users (id, role, name, phone, username, email, pin_hash, courier_id, merchant_id, active, created_at) VALUES (?,?,?,NULL,?,?,?,NULL,?,1,?)',
+        [userId, 'merchant', name, login, email, hashPin(pin), merchantId, now]);
     }
     await A.logAudit(t, {
       user_id: user.id, user_name: user.name, role: user.role, action: 'user_create',
       entity: 'user', entity_id: userId, to_value: role, ip,
-      detail: { role, name, login, courierId, merchantId }
+      detail: { role, name, login, courierId, merchantId, email }
     });
     return userId;
   });
@@ -1208,8 +1272,14 @@ async function updateUser(ctx) {
     changes.active = b.active ? 1 : 0;
   }
   if (b.zone !== undefined && row.courier_id) changes.zone = str(b.zone, 0, 60, 'المنطقة');
-  if ((b.jobTitleId !== undefined || b.permsOverride !== undefined) && user.role !== 'admin') {
-    throw forbidden('تعيين الوظيفة أو تعديل صلاحيات الشخص لصاحب الحساب بس.');
+  if ((b.jobTitleId !== undefined || b.permsOverride !== undefined || b.email !== undefined) && user.role !== 'admin') {
+    throw forbidden('تعيين الوظيفة أو البريد أو تعديل صلاحيات الشخص لصاحب الحساب بس.');
+  }
+  let emailChanged = false;
+  if (b.email !== undefined) {
+    const email = b.email === null || b.email === '' ? null : validEmail(b.email);
+    if (email && (await emailTaken(repo, email, row.id))) throw conflict('EMAIL_TAKEN', 'البريد ده مستخدم بالفعل');
+    if (email !== (row.email || null)) { changes.email = email; emailChanged = true; }
   }
   if (b.permsOverride !== undefined && row.role === 'employee') {
     if (b.permsOverride === null) changes.permsOverride = null;
@@ -1228,7 +1298,7 @@ async function updateUser(ctx) {
   await repo.tx(async (t) => {
     const sets = [];
     const vals = [];
-    ['name', 'phone', 'username', 'active'].forEach((k) => {
+    ['name', 'phone', 'username', 'email', 'active'].forEach((k) => {
       if (changes[k] !== undefined) { sets.push(k + ' = ?'); vals.push(changes[k]); }
     });
     if (changes.jobTitleId !== undefined) { sets.push('job_title_id = ?'); vals.push(changes.jobTitleId); }
@@ -1248,8 +1318,9 @@ async function updateUser(ctx) {
     }
     await A.logAudit(t, {
       user_id: user.id, user_name: user.name, role: user.role,
-      action: changes.permsOverride !== undefined ? 'user_perms_change' : 'user_update',
-      entity: 'user', entity_id: row.id, ip, detail: changes
+      action: emailChanged ? 'user_email_change' : (changes.permsOverride !== undefined ? 'user_perms_change' : 'user_update'),
+      entity: 'user', entity_id: row.id, from_value: emailChanged ? (row.email || null) : null,
+      to_value: emailChanged ? changes.email : null, ip, detail: changes
     });
   });
 
@@ -1274,6 +1345,684 @@ async function setUserPin(ctx) {
   return { status: 200, body: { ok: true, user: userJson(row) } };
 }
 
+/* ======================================================================
+   صور الأشخاص + أوراق المندوبين + صفحة صاحب الحساب
+   ====================================================================== */
+
+const PHOTO_MIMES = ['image/jpeg', 'image/png', 'image/webp'];
+const DOC_MIMES = PHOTO_MIMES.concat(['application/pdf']);
+const MAX_PHOTO_BYTES = 200 * 1024;
+const MAX_DOC_BYTES = 1536 * 1024;
+const DOC_STATUSES = ['missing', 'submitted', 'rejected'];
+const DOC_STATUS_LABEL = { missing: 'لم يُسلّم', submitted: 'تم التسليم', rejected: 'مرفوض' };
+
+/* صاحب الحساب بس: مش مفتاح صلاحية، ومش مسمى وظيفي، ومفيش طريقة تتعمل لحساب تاني */
+function requireCeo(user) {
+  if (!user) throw new HttpError(401, 'UNAUTHENTICATED', 'لازم تسجّل الدخول الأول.');
+  if (user.role !== 'admin') throw forbidden('الصفحة دي لصاحب الحساب بس.');
+}
+
+/* مفتاح صورة الشخص: المندوب والتاجر بيتصوروا على سجلهم، والموظف على حسابه */
+function personOwner(row) {
+  if (!row) return null;
+  if (row.role === 'company' && row.id) return 'company:' + row.id;
+  if (row.role === 'courier' && row.courier_id) return 'courier:' + row.courier_id;
+  if (row.role === 'merchant' && row.merchant_id) return 'merchant:' + row.merchant_id;
+  return 'user:' + row.id;
+}
+
+async function photoMapFor(repo) {
+  const rows = await repo.all("SELECT id, etag, updated_at FROM blobs WHERE id LIKE 'photo:%'");
+  const map = new Map();
+  rows.forEach((r) => map.set(String(r.id).slice(6), { v: r.etag, at: r.updated_at }));
+  return map;
+}
+
+/* عدد الأوراق لكل مندوب أو شركة: المطلوب من قائمته، والناقص = المطلوب - اللي اتسلّم */
+async function docSummaryAll(repo, scope) {
+  const sc = scope === 'company' ? 'company' : 'courier';
+  const totalRow = await repo.get('SELECT COUNT(*) AS n FROM document_types WHERE active = 1 AND scope = ?', [sc]);
+  const total = Number(totalRow.n);
+  const rows = await repo.all(`SELECT sd.subject, sd.status, COUNT(*) AS n FROM subject_documents sd
+    JOIN document_types dt ON dt.id = sd.type_id AND dt.active = 1 AND dt.scope = ?
+    GROUP BY sd.subject, sd.status`, [sc]);
+  const map = new Map();
+  rows.forEach((r) => {
+    const cur = map.get(r.subject) || { total, submitted: 0, rejected: 0, missing: total };
+    if (r.status === 'submitted') cur.submitted = Number(r.n);
+    if (r.status === 'rejected') cur.rejected = Number(r.n);
+    map.set(r.subject, cur);
+  });
+  map.forEach((v) => { v.missing = Math.max(0, v.total - v.submitted); });
+  /* المندوب اللي لسه مالوش أي صف لسه ناقصه كل حاجة — الرقم ده هو الافتراضي */
+  map.blank = { total, submitted: 0, rejected: 0, missing: total };
+  return map;
+}
+
+function parseDataUrl(raw, allowed) {
+  const m = /^data:([a-z0-9.+/-]+);base64,([A-Za-z0-9+/=]+)$/i.exec(String(raw || ''));
+  if (!m) throw bad('الملف غير صالح — جرّب تختاره تاني.');
+  const mime = m[1].toLowerCase();
+  if (allowed.indexOf(mime) < 0) throw bad('نوع الملف مش مسموح.');
+  const bytes = Buffer.from(m[2], 'base64');
+  if (!bytes.length) throw bad('الملف فاضي.');
+  return { mime, bytes };
+}
+
+/* نتأكد من أول بايتات الملف إنها فعلاً النوع اللي قال عليه */
+function sniffOk(mime, b) {
+  if (mime === 'image/jpeg') return b.length > 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff;
+  if (mime === 'image/png') return b.length > 8 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47;
+  if (mime === 'image/webp') return b.length > 12 && b.toString('ascii', 0, 4) === 'RIFF' && b.toString('ascii', 8, 12) === 'WEBP';
+  if (mime === 'application/pdf') return b.length > 5 && b.toString('ascii', 0, 5) === '%PDF-';
+  return false;
+}
+
+async function assertPersonOwner(repo, owner) {
+  const m = /^(courier|merchant|company|user):([A-Za-z0-9_-]+)$/.exec(String(owner || ''));
+  if (!m) throw bad('صاحب الصورة غير معروف.');
+  const kind = m[1];
+  const id = m[2];
+  let row;
+  if (kind === 'courier') row = await repo.get('SELECT id FROM couriers WHERE id = ?', [id]);
+  else if (kind === 'merchant') row = await repo.get('SELECT id FROM merchants WHERE id = ?', [id]);
+  else if (kind === 'company') row = await repo.get('SELECT id FROM companies WHERE id = ?', [id]);
+  else row = await repo.get('SELECT id FROM users WHERE id = ?', [id]);
+  if (!row) throw notFound('الشخص غير موجود.');
+  return owner;
+}
+
+/* ---------- الصور ---------- */
+async function setPhoto(ctx) {
+  const { repo, user, params, body, ip } = ctx;
+  requirePerm(user, 'users.manage');
+  const owner = await assertPersonOwner(repo, params.owner);
+  const { mime, bytes } = parseDataUrl((body || {}).dataUrl, PHOTO_MIMES);
+  if (bytes.length > MAX_PHOTO_BYTES) throw new HttpError(413, 'TOO_BIG', 'الصورة كبيرة — جرّب صورة أصغر.');
+  if (!sniffOk(mime, bytes)) throw bad('الملف مش صورة صالحة.');
+  const etag = crypto.randomBytes(6).toString('hex');
+  const now = new Date().toISOString();
+  const id = 'photo:' + owner;
+  await repo.tx(async (t) => {
+    await t.run('DELETE FROM blobs WHERE id = ?', [id]);
+    await t.run('INSERT INTO blobs (id, mime, bytes, byte_size, filename, etag, updated_at, updated_by) VALUES (?,?,?,?,NULL,?,?,?)',
+      [id, mime, bytes, bytes.length, etag, now, user.name]);
+    await A.logAudit(t, {
+      user_id: user.id, user_name: user.name, role: user.role, action: 'photo_set',
+      entity: 'photo', entity_id: owner, to_value: mime, ip, detail: { bytes: bytes.length }
+    });
+  });
+  return { status: 200, body: { owner, photo: { v: etag, at: now } } };
+}
+
+async function removePhoto(ctx) {
+  const { repo, user, params, ip } = ctx;
+  requirePerm(user, 'users.manage');
+  const owner = await assertPersonOwner(repo, params.owner);
+  const id = 'photo:' + owner;
+  const row = await repo.get('SELECT id FROM blobs WHERE id = ?', [id]);
+  if (!row) return { status: 200, body: { owner, photo: null } };
+  await repo.tx(async (t) => {
+    await t.run('DELETE FROM blobs WHERE id = ?', [id]);
+    await A.logAudit(t, {
+      user_id: user.id, user_name: user.name, role: user.role, action: 'photo_remove',
+      entity: 'photo', entity_id: owner, ip
+    });
+  });
+  return { status: 200, body: { owner, photo: null } };
+}
+
+/* البايتات نفسها: صورة أو ملف ورقة، بذاكرة طويلة على المتصفح */
+async function getBlob(ctx) {
+  const { repo, user, params } = ctx;
+  requireUser(user);
+  const id = String(params.id || '');
+  if (id.indexOf('photo:') === 0) {
+    const owner = id.slice(6);
+    if ((user.role === 'courier' || user.role === 'merchant') && owner !== personOwner(user)) {
+      throw forbidden('الصورة دي مش بتاعتك.');
+    }
+  } else if (id.indexOf('doc:') === 0) {
+    requirePerm(user, 'users.manage');
+  } else {
+    throw notFound('الملف غير موجود.');
+  }
+  const row = await repo.get('SELECT mime, bytes, etag, filename FROM blobs WHERE id = ?', [id]);
+  if (!row) throw notFound('الملف غير موجود.');
+  return { status: 200, raw: { mime: row.mime, bytes: Buffer.from(row.bytes), etag: row.etag, filename: row.filename } };
+}
+
+async function requireCourier(repo, id) {
+  const c = await repo.get('SELECT id, name, phone, zone FROM couriers WHERE id = ?', [String(id || '')]);
+  if (!c) throw notFound('المندوب غير موجود.');
+  return c;
+}
+
+/* ---------- قائمة الأوراق المطلوبة (لكل نوع من الأشخاص قائمته) ---------- */
+function scopeOf(raw) { return String(raw) === 'company' ? 'company' : 'courier'; }
+
+async function listDocTypes(ctx) {
+  const { repo, user, query } = ctx;
+  requirePerm(user, 'users.manage');
+  const scope = scopeOf(query.scope);
+  const rows = await repo.all('SELECT id, name, active FROM document_types WHERE scope = ? ORDER BY sort, name', [scope]);
+  return { status: 200, body: { scope, types: rows.map((r) => ({ id: r.id, name: r.name, active: !!Number(r.active) })) } };
+}
+
+async function createDocType(ctx) {
+  const { repo, user, body, ip } = ctx;
+  requirePerm(user, 'users.manage');
+  const b = body || {};
+  const scope = scopeOf(b.scope);
+  const name = str(b.name, 2, 60, 'اسم الورقة');
+  const dup = await repo.get('SELECT id FROM document_types WHERE name = ? AND scope = ?', [name, scope]);
+  if (dup) throw conflict('TYPE_TAKEN', 'الورقة دي موجودة في القائمة بالفعل.');
+  const max = await repo.get('SELECT COALESCE(MAX(sort), 0) AS m FROM document_types WHERE scope = ?', [scope]);
+  const id = 'dt' + Date.now().toString(36).toUpperCase() + Math.random().toString(36).slice(2, 5).toUpperCase();
+  await repo.tx(async (t) => {
+    await t.run('INSERT INTO document_types (id, name, scope, sort, active, created_at) VALUES (?,?,?,?,1,?)',
+      [id, name, scope, Number(max.m) + 1, new Date().toISOString()]);
+    await A.logAudit(t, {
+      user_id: user.id, user_name: user.name, role: user.role, action: 'doc_type_create',
+      entity: 'document_type', entity_id: id, to_value: name, ip, detail: { scope }
+    });
+  });
+  return { status: 201, body: { type: { id, name, scope, active: true } } };
+}
+
+async function updateDocType(ctx) {
+  const { repo, user, params, body, ip } = ctx;
+  requirePerm(user, 'users.manage');
+  const row = await repo.get('SELECT * FROM document_types WHERE id = ?', [params.id]);
+  if (!row) throw notFound('الورقة غير موجودة.');
+  const b = body || {};
+  const name = b.name === undefined ? row.name : str(b.name, 2, 60, 'اسم الورقة');
+  const active = b.active === undefined ? Number(row.active) : (b.active ? 1 : 0);
+  const dup = await repo.get('SELECT id FROM document_types WHERE name = ? AND scope = ? AND id <> ?', [name, row.scope || 'courier', row.id]);
+  if (dup) throw conflict('TYPE_TAKEN', 'الورقة دي موجودة في القائمة بالفعل.');
+  await repo.tx(async (t) => {
+    await t.run('UPDATE document_types SET name = ?, active = ? WHERE id = ?', [name, active, row.id]);
+    await A.logAudit(t, {
+      user_id: user.id, user_name: user.name, role: user.role, action: 'doc_type_update',
+      entity: 'document_type', entity_id: row.id, from_value: row.name, to_value: name, ip,
+      detail: { active: !!active }
+    });
+  });
+  return { status: 200, body: { type: { id: row.id, name, active: !!active } } };
+}
+
+async function deleteDocType(ctx) {
+  const { repo, user, params, ip } = ctx;
+  requirePerm(user, 'users.manage');
+  const row = await repo.get('SELECT * FROM document_types WHERE id = ?', [params.id]);
+  if (!row) throw notFound('الورقة غير موجودة.');
+  const files = await repo.all('SELECT file_id FROM subject_documents WHERE type_id = ? AND file_id IS NOT NULL', [row.id]);
+  await repo.tx(async (t) => {
+    for (const f of files) await t.run('DELETE FROM blobs WHERE id = ?', [f.file_id]);
+    await t.run('DELETE FROM subject_documents WHERE type_id = ?', [row.id]);
+    await t.run('DELETE FROM document_types WHERE id = ?', [row.id]);
+    await A.logAudit(t, {
+      user_id: user.id, user_name: user.name, role: user.role, action: 'doc_type_delete',
+      entity: 'document_type', entity_id: row.id, from_value: row.name, ip,
+      detail: { filesRemoved: files.length }
+    });
+  });
+  return { status: 200, body: { ok: true, removedFiles: files.length } };
+}
+
+/* ---------- أوراق أي شخص أو شركة ---------- */
+async function documentsFor(repo, subject, scope) {
+  const sc = scopeOf(scope);
+  const types = await repo.all('SELECT id, name FROM document_types WHERE active = 1 AND scope = ? ORDER BY sort, name', [sc]);
+  const rows = await repo.all('SELECT * FROM subject_documents WHERE subject = ?', [subject]);
+  const byType = new Map(rows.map((r) => [r.type_id, r]));
+  const docs = types.map((t) => {
+    const r = byType.get(t.id);
+    const status = r ? r.status : 'missing';
+    return {
+      typeId: t.id,
+      name: t.name,
+      status,
+      statusLabel: DOC_STATUS_LABEL[status] || DOC_STATUS_LABEL.missing,
+      note: r ? (r.note || '') : '',
+      at: r ? r.at : null,
+      byName: r ? (r.by_name || null) : null,
+      file: r && r.file_id ? { name: r.file_name || 'ملف', url: '/api/blobs/' + r.file_id, at: r.updated_at } : null
+    };
+  });
+  const submitted = docs.filter((d) => d.status === 'submitted').length;
+  return {
+    docs,
+    counts: {
+      total: docs.length,
+      submitted,
+      rejected: docs.filter((d) => d.status === 'rejected').length,
+      missing: docs.length - submitted
+    }
+  };
+}
+
+async function requireSubjectType(repo, typeId, scope) {
+  const t = await repo.get('SELECT id, name FROM document_types WHERE id = ? AND scope = ?', [String(typeId || ''), scopeOf(scope)]);
+  if (!t) throw notFound('نوع الورقة غير موجود.');
+  return t;
+}
+
+async function writeSubjectDoc(ctx, subject, scope, type) {
+  const { repo, user, body, ip } = ctx;
+  const b = body || {};
+  const status = String(b.status || '');
+  if (DOC_STATUSES.indexOf(status) < 0) throw bad('حالة غير معروفة.');
+  const note = str(b.note || '', 0, 200, 'السبب');
+  if (status === 'rejected' && note.length < 2) throw bad('اكتب سبب الرفض.');
+  const now = new Date().toISOString();
+  const prev = await repo.get('SELECT * FROM subject_documents WHERE subject = ? AND type_id = ?', [subject, type.id]);
+  await repo.tx(async (t) => {
+    if (prev) {
+      await t.run('UPDATE subject_documents SET status = ?, note = ?, at = ?, by_user_id = ?, by_name = ?, updated_at = ? WHERE subject = ? AND type_id = ?',
+        [status, note, now, user.id, user.name, now, subject, type.id]);
+    } else {
+      await t.run('INSERT INTO subject_documents (subject, type_id, status, note, at, by_user_id, by_name, file_id, file_name, updated_at) VALUES (?,?,?,?,?,?,?,NULL,NULL,?)',
+        [subject, type.id, status, note, now, user.id, user.name, now]);
+    }
+    await A.logAudit(t, {
+      user_id: user.id, user_name: user.name, role: user.role, action: 'courier_doc_status',
+      entity: 'document', entity_id: subject + ':' + type.id,
+      from_value: prev ? prev.status : 'missing', to_value: status, ip,
+      detail: { subject, doc: type.name, note }
+    });
+  });
+}
+
+async function writeSubjectFile(ctx, subject, type) {
+  const { repo, user, body, ip } = ctx;
+  const b = body || {};
+  const { mime, bytes } = parseDataUrl(b.dataUrl, DOC_MIMES);
+  if (bytes.length > MAX_DOC_BYTES) throw new HttpError(413, 'TOO_BIG', 'الملف كبير — أقصى حجم ١.٥ ميجا.');
+  if (!sniffOk(mime, bytes)) throw bad('الملف تالف أو مش من النوع اللي قال عليه.');
+  const filename = str(b.filename || 'ملف', 1, 80, 'اسم الملف');
+  const fileId = 'doc:' + subject + ':' + type.id;
+  const etag = crypto.randomBytes(6).toString('hex');
+  const now = new Date().toISOString();
+  const prev = await repo.get('SELECT * FROM subject_documents WHERE subject = ? AND type_id = ?', [subject, type.id]);
+  await repo.tx(async (t) => {
+    await t.run('DELETE FROM blobs WHERE id = ?', [fileId]);
+    await t.run('INSERT INTO blobs (id, mime, bytes, byte_size, filename, etag, updated_at, updated_by) VALUES (?,?,?,?,?,?,?,?)',
+      [fileId, mime, bytes, bytes.length, filename, etag, now, user.name]);
+    if (prev) {
+      await t.run('UPDATE subject_documents SET file_id = ?, file_name = ?, updated_at = ?, at = COALESCE(at, ?), by_name = COALESCE(by_name, ?) WHERE subject = ? AND type_id = ?',
+        [fileId, filename, now, now, user.name, subject, type.id]);
+    } else {
+      await t.run('INSERT INTO subject_documents (subject, type_id, status, note, at, by_user_id, by_name, file_id, file_name, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)',
+        [subject, type.id, 'missing', '', now, user.id, user.name, fileId, filename, now]);
+    }
+    await A.logAudit(t, {
+      user_id: user.id, user_name: user.name, role: user.role, action: 'courier_doc_file',
+      entity: 'document', entity_id: subject + ':' + type.id, to_value: filename, ip,
+      detail: { subject, doc: type.name, bytes: bytes.length, mime }
+    });
+  });
+}
+
+async function dropSubjectFile(ctx, subject, typeId) {
+  const { repo, user, ip } = ctx;
+  const row = await repo.get('SELECT * FROM subject_documents WHERE subject = ? AND type_id = ?', [subject, String(typeId || '')]);
+  if (!row || !row.file_id) throw notFound('مفيش ملف على الورقة دي.');
+  const fileId = row.file_id;
+  await repo.tx(async (t) => {
+    await t.run('DELETE FROM blobs WHERE id = ?', [fileId]);
+    await t.run('UPDATE subject_documents SET file_id = NULL, file_name = NULL, updated_at = ? WHERE subject = ? AND type_id = ?',
+      [new Date().toISOString(), subject, String(typeId)]);
+    await A.logAudit(t, {
+      user_id: user.id, user_name: user.name, role: user.role, action: 'courier_doc_file_remove',
+      entity: 'document', entity_id: subject + ':' + typeId, from_value: row.file_name, ip
+    });
+  });
+}
+
+/* ---------- أوراق المندوب ---------- */
+async function courierDocuments(ctx) {
+  requirePerm(ctx.user, 'users.manage');
+  const c = await requireCourier(ctx.repo, ctx.params.id);
+  const out = await documentsFor(ctx.repo, 'courier:' + c.id, 'courier');
+  return { status: 200, body: { courier: c, docs: out.docs, counts: out.counts } };
+}
+async function setCourierDoc(ctx) {
+  requirePerm(ctx.user, 'users.manage');
+  const c = await requireCourier(ctx.repo, ctx.params.id);
+  const type = await requireSubjectType(ctx.repo, ctx.params.typeId, 'courier');
+  await writeSubjectDoc(ctx, 'courier:' + c.id, 'courier', type);
+  return courierDocuments(ctx);
+}
+async function setCourierDocFile(ctx) {
+  requirePerm(ctx.user, 'users.manage');
+  const c = await requireCourier(ctx.repo, ctx.params.id);
+  const type = await requireSubjectType(ctx.repo, ctx.params.typeId, 'courier');
+  await writeSubjectFile(ctx, 'courier:' + c.id, type);
+  return courierDocuments(ctx);
+}
+async function removeCourierDocFile(ctx) {
+  requirePerm(ctx.user, 'users.manage');
+  const c = await requireCourier(ctx.repo, ctx.params.id);
+  await dropSubjectFile(ctx, 'courier:' + c.id, ctx.params.typeId);
+  return courierDocuments(ctx);
+}
+
+/* ======================================================================
+   الشركات المتعاقدة — كيان مستقل عن التجار
+   الشركة بتدي أوردرات، والشحنات بتتسجل عليها برقم الأوردر بتاعها
+   ====================================================================== */
+const CONTRACT_STATUS = ['contracted', 'expected', 'suspended'];
+const CONTRACT_LABEL = { contracted: 'متعاقد', expected: 'متوقع', suspended: 'موقوف' };
+
+function contractStatusOf(raw) {
+  const s = String(raw || '');
+  return CONTRACT_STATUS.indexOf(s) >= 0 ? s : 'expected';
+}
+
+function companyJson(m, extra) {
+  return Object.assign({
+    id: m.id,
+    name: m.name,
+    legalName: m.legal_name || '',
+    contactName: m.contact_name || '',
+    phone: m.phone || '',
+    address: m.address || '',
+    contractStatus: contractStatusOf(m.contract_status),
+    signedAt: m.contract_signed_at || null,
+    terms: m.contract_terms || '',
+    active: m.active === undefined ? true : !!Number(m.active),
+    createdAt: m.created_at || null,
+    photo: null
+  }, extra || {});
+}
+
+async function requireCompany(repo, id) {
+  const m = await repo.get('SELECT * FROM companies WHERE id = ?', [String(id || '')]);
+  if (!m) throw notFound('الشركة غير موجودة.');
+  return m;
+}
+
+async function companyRates(repo, companyId) {
+  const base = await repo.all('SELECT name, fee FROM governorates ORDER BY sort');
+  const own = await repo.all('SELECT governorate, fee FROM company_rates WHERE company_id = ?', [companyId]);
+  const map = new Map(own.map((r) => [r.governorate, Number(r.fee)]));
+  return base.map((g) => ({ name: g.name, fee: map.has(g.name) ? map.get(g.name) : Number(g.fee), custom: map.has(g.name) }));
+}
+
+async function listCompanies(ctx) {
+  const { repo, user } = ctx;
+  requirePerm(user, 'users.manage');
+  const rows = await repo.all('SELECT * FROM companies ORDER BY active DESC, name');
+  const photos = await photoMapFor(repo);
+  const docs = await docSummaryAll(repo, 'company');
+  const out = [];
+  for (const m of rows) {
+    const o = await repo.get(`SELECT COUNT(*) AS n,
+      COALESCE(SUM(CASE WHEN status IN ('review','ready','transit','postponed') THEN 1 ELSE 0 END),0) AS open,
+      COALESCE(SUM(CASE WHEN status = 'delivered' THEN 1 ELSE 0 END),0) AS done
+      FROM shipments WHERE company_id = ?`, [m.id]);
+    out.push(companyJson(m, {
+      photo: photos.get('company:' + m.id) || null,
+      docs: docs.get('company:' + m.id) || docs.blank,
+      orders: Number(o.n), openOrders: Number(o.open), delivered: Number(o.done)
+    }));
+  }
+  return { status: 200, body: { companies: out, contractStatuses: CONTRACT_STATUS.map((k) => ({ key: k, label: CONTRACT_LABEL[k] })) } };
+}
+
+async function createCompany(ctx) {
+  const { repo, user, body, ip } = ctx;
+  requirePerm(user, 'users.manage');
+  const b = body || {};
+  const rec = {
+    name: str(b.name, 2, 80, 'اسم الشركة'),
+    legalName: str(b.legalName || '', 0, 120, 'الاسم القانوني'),
+    contactName: str(b.contactName || '', 0, 60, 'مسؤول التعاقد'),
+    phone: str(b.phone || '', 0, 20, 'التليفون'),
+    address: str(b.address || '', 0, 200, 'العنوان'),
+    status: contractStatusOf(b.contractStatus),
+    signedAt: b.signedAt && TZ.validDate(String(b.signedAt)) ? String(b.signedAt) : null,
+    terms: str(b.terms || '', 0, 500, 'بنود الاتفاق')
+  };
+  const id = await repo.tx(async (t) => {
+    const max = await t.get("SELECT COALESCE(MAX(CAST(substr(id, 3) AS INTEGER)), 0) AS m FROM companies WHERE id LIKE 'co%'");
+    const newId = 'co' + (Number(max.m) + 1);
+    await t.run(`INSERT INTO companies (id, name, legal_name, contact_name, phone, address, contract_status, contract_signed_at, contract_terms, active, created_at)
+      VALUES (?,?,?,?,?,?,?,?,?,1,?)`,
+      [newId, rec.name, rec.legalName, rec.contactName, rec.phone, rec.address, rec.status, rec.signedAt, rec.terms, new Date().toISOString()]);
+    await A.logAudit(t, {
+      user_id: user.id, user_name: user.name, role: user.role, action: 'company_create',
+      entity: 'company', entity_id: newId, to_value: rec.name, ip, detail: { status: rec.status }
+    });
+    return newId;
+  });
+  const row = await repo.get('SELECT * FROM companies WHERE id = ?', [id]);
+  return { status: 201, body: { company: companyJson(row) } };
+}
+
+async function updateCompany(ctx) {
+  const { repo, user, params, body, ip } = ctx;
+  requirePerm(user, 'users.manage');
+  const row = await requireCompany(repo, params.id);
+  const b = body || {};
+  const changes = {};
+  if (b.name !== undefined) changes.name = str(b.name, 2, 80, 'اسم الشركة');
+  if (b.legalName !== undefined) changes.legal_name = str(b.legalName, 0, 120, 'الاسم القانوني');
+  if (b.contactName !== undefined) changes.contact_name = str(b.contactName, 0, 60, 'مسؤول التعاقد');
+  if (b.phone !== undefined) changes.phone = str(b.phone, 0, 20, 'التليفون');
+  if (b.address !== undefined) changes.address = str(b.address, 0, 200, 'العنوان');
+  if (b.contractStatus !== undefined) {
+    const s = String(b.contractStatus);
+    if (CONTRACT_STATUS.indexOf(s) < 0) throw bad('حالة التعاقد غير معروفة.');
+    changes.contract_status = s;
+  }
+  if (b.signedAt !== undefined) changes.contract_signed_at = b.signedAt && TZ.validDate(String(b.signedAt)) ? String(b.signedAt) : null;
+  if (b.terms !== undefined) changes.contract_terms = str(b.terms, 0, 500, 'بنود الاتفاق');
+  if (b.active !== undefined) changes.active = b.active ? 1 : 0;
+  if (!Object.keys(changes).length) throw bad('مفيش تغييرات');
+  const keys = Object.keys(changes);
+  await repo.tx(async (t) => {
+    await t.run('UPDATE companies SET ' + keys.map((k) => k + ' = ?').join(', ') + ' WHERE id = ?',
+      keys.map((k) => changes[k]).concat([row.id]));
+    await A.logAudit(t, {
+      user_id: user.id, user_name: user.name, role: user.role, action: 'company_update',
+      entity: 'company', entity_id: row.id, from_value: row.name, to_value: changes.name || row.name, ip,
+      detail: changes
+    });
+  });
+  const fresh = await repo.get('SELECT * FROM companies WHERE id = ?', [row.id]);
+  return { status: 200, body: { company: companyJson(fresh) } };
+}
+
+async function companyDetail(ctx) {
+  const { repo, user, params } = ctx;
+  requirePerm(user, 'users.manage');
+  const m = await requireCompany(repo, params.id);
+  const photos = await photoMapFor(repo);
+  const docOut = await documentsFor(repo, 'company:' + m.id, 'company');
+  const rates = await companyRates(repo, m.id);
+  const ships = await repo.all('SELECT * FROM shipments WHERE company_id = ? ORDER BY created_at DESC LIMIT 200', [m.id]);
+  const ordersMap = new Map();
+  ships.forEach((s) => {
+    const ref = s.company_order_ref || 'بدون رقم أوردر';
+    const cur = ordersMap.get(ref) || { ref, count: 0, delivered: 0, collected: 0, fees: 0, first: s.created_at, last: s.created_at, shipments: [] };
+    cur.count++;
+    if (s.status === 'delivered') cur.delivered++;
+    if (Number(s.cod_collected)) cur.collected += Number(s.cod);
+    cur.fees += Number(s.fee);
+    if (s.created_at < cur.first) cur.first = s.created_at;
+    if (s.created_at > cur.last) cur.last = s.created_at;
+    cur.shipments.push({
+      id: s.id, customerName: s.customer_name, governorate: s.governorate, status: s.status,
+      cod: Number(s.cod), fee: Number(s.fee), createdAt: s.created_at, codCollected: !!Number(s.cod_collected)
+    });
+    ordersMap.set(ref, cur);
+  });
+  const orders = Array.from(ordersMap.values()).sort((a, b) => (a.last < b.last ? 1 : -1));
+  return {
+    status: 200,
+    body: {
+      company: companyJson(m, { photo: photos.get('company:' + m.id) || null }),
+      rates,
+      docs: docOut.docs,
+      counts: docOut.counts,
+      orders,
+      totals: { orders: orders.length, shipments: ships.length },
+      contractStatuses: CONTRACT_STATUS.map((k) => ({ key: k, label: CONTRACT_LABEL[k] }))
+    }
+  };
+}
+
+async function setCompanyRate(ctx) {
+  const { repo, user, params, body, ip } = ctx;
+  requirePerm(user, 'users.manage');
+  const m = await requireCompany(repo, params.id);
+  const govName = String((body || {}).governorate || '');
+  const gov = await repo.get('SELECT name FROM governorates WHERE name = ?', [govName]);
+  if (!gov) throw notFound('المحافظة غير موجودة.');
+  const fee = int((body || {}).fee, 0, 9999, 'السعر');
+  const prev = await repo.get('SELECT fee FROM company_rates WHERE company_id = ? AND governorate = ?', [m.id, gov.name]);
+  await repo.tx(async (t) => {
+    await t.run('DELETE FROM company_rates WHERE company_id = ? AND governorate = ?', [m.id, gov.name]);
+    await t.run('INSERT INTO company_rates (company_id, governorate, fee) VALUES (?,?,?)', [m.id, gov.name, fee]);
+    await A.logAudit(t, {
+      user_id: user.id, user_name: user.name, role: user.role, action: 'company_rate_change',
+      entity: 'company', entity_id: m.id, from_value: prev ? String(prev.fee) : null, to_value: String(fee), ip,
+      detail: { company: m.name, governorate: gov.name }
+    });
+  });
+  return { status: 200, body: { rates: await companyRates(repo, m.id) } };
+}
+
+/* أوردر الشركة = شحنات مربوطة برقم الأوردر بتاعها، والسعر من اتفاق الشركة */
+async function companyCreateShipment(ctx) {
+  const { repo, user, params, body, ip } = ctx;
+  requirePerm(user, 'users.manage');
+  const m = await requireCompany(repo, params.id);
+  const b = body || {};
+  const rates = await companyRates(repo, m.id);
+  const gov = rates.find((g) => g.name === String(b.governorate || ''));
+  if (!gov) throw bad('محافظة غير معروفة');
+  const phone = String(b.phone || '').trim();
+  if (!/^01[0-9]{9}$/.test(phone)) throw bad('رقم الموبايل لازم يبدأ بـ 01 ويكون ١١ رقم');
+  const payment = b.payment === 'prepaid' ? 'prepaid' : 'cod';
+  const rec = {
+    customerName: str(b.customerName, 2, 80, 'اسم العميل'),
+    phone,
+    governorate: gov.name,
+    area: str(b.area || '', 0, 60, 'المنطقة'),
+    address: str(b.address, 5, 200, 'العنوان'),
+    payment,
+    cod: payment === 'prepaid' ? 0 : int(b.cod || 0, 0, 1000000, 'المبلغ'),
+    fee: gov.fee,
+    weight: num(b.weight == null || b.weight === '' ? 1 : b.weight, 0.1, 200, 'الوزن'),
+    pieces: int(b.pieces || 1, 1, 200, 'القطع'),
+    item: str(b.item || '', 0, 120, 'المحتوى'),
+    notes: str(b.notes || '', 0, 300, 'الملاحظات'),
+    orderRef: str(b.orderRef || '', 0, 40, 'رقم الأوردر')
+  };
+  const id = await repo.tx(async (t) => {
+    const row = await t.get("SELECT COALESCE(MAX(CAST(substr(id, 4) AS INTEGER)), 104000) AS m FROM shipments WHERE id LIKE 'MS-%'");
+    const newId = 'MS-' + (Number(row.m) + 1);
+    const now = new Date().toISOString();
+    await t.run(`INSERT INTO shipments (id, merchant_id, courier_id, company_id, company_order_ref, customer_name, phone, governorate, area, address, payment, cod, fee, weight, pieces, item, notes, status, cod_collected, created_at, updated_at, created_by)
+      VALUES (?,NULL,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'review',0,?,?,?)`,
+      [newId, b.courierId ? String(b.courierId) : null, m.id, rec.orderRef, rec.customerName, rec.phone,
+        rec.governorate, rec.area, rec.address, rec.payment, rec.cod, rec.fee, rec.weight, rec.pieces,
+        rec.item, rec.notes, now, now, user.id]);
+    await t.run('INSERT INTO shipment_events (shipment_id, status, note, by_user_id, by_name, at) VALUES (?,?,?,?,?,?)',
+      [newId, 'review', 'أوردر شركة — ' + m.name, user.id, user.name, now]);
+    await A.logAudit(t, {
+      user_id: user.id, user_name: user.name, role: user.role, action: 'shipment_create',
+      entity: 'shipment', entity_id: newId, to_value: 'review', ip,
+      detail: { source: 'company', companyId: m.id, company: m.name, orderRef: rec.orderRef, fee: rec.fee, cod: rec.cod }
+    });
+    return newId;
+  });
+  return { status: 201, body: { shipment: await oneShipment(repo, id) } };
+}
+
+/* ---------- أوراق الشركة ---------- */
+async function companyDocuments(ctx) {
+  requirePerm(ctx.user, 'users.manage');
+  const m = await requireCompany(ctx.repo, ctx.params.id);
+  const out = await documentsFor(ctx.repo, 'company:' + m.id, 'company');
+  return { status: 200, body: { company: companyJson(m), docs: out.docs, counts: out.counts } };
+}
+async function setCompanyDoc(ctx) {
+  requirePerm(ctx.user, 'users.manage');
+  const m = await requireCompany(ctx.repo, ctx.params.id);
+  const type = await requireSubjectType(ctx.repo, ctx.params.typeId, 'company');
+  await writeSubjectDoc(ctx, 'company:' + m.id, 'company', type);
+  return companyDocuments(ctx);
+}
+async function setCompanyDocFile(ctx) {
+  requirePerm(ctx.user, 'users.manage');
+  const m = await requireCompany(ctx.repo, ctx.params.id);
+  const type = await requireSubjectType(ctx.repo, ctx.params.typeId, 'company');
+  await writeSubjectFile(ctx, 'company:' + m.id, type);
+  return companyDocuments(ctx);
+}
+async function removeCompanyDocFile(ctx) {
+  requirePerm(ctx.user, 'users.manage');
+  const m = await requireCompany(ctx.repo, ctx.params.id);
+  await dropSubjectFile(ctx, 'company:' + m.id, ctx.params.typeId);
+  return companyDocuments(ctx);
+}
+
+/* ---------- الناس: صفحة صاحب الحساب وشاشة المستخدمين ---------- */
+async function peoplePayload(repo) {
+  const rows = await repo.all('SELECT u.*, j.name AS job_title, j.perms AS title_perms FROM users u LEFT JOIN job_titles j ON j.id = u.job_title_id ORDER BY u.role, u.name');
+  const photos = await photoMapFor(repo);
+  const docs = await docSummaryAll(repo, 'courier');
+  const courierRows = await repo.all('SELECT id, zone, active FROM couriers');
+  const cMap = new Map(courierRows.map((c) => [c.id, c]));
+
+  const people = rows.map((r) => {
+    const u = userJson(r);
+    const kind = r.role === 'courier' ? 'courier' : (r.role === 'merchant' ? 'merchant' : 'employee');
+    const c = r.courier_id ? cMap.get(r.courier_id) : null;
+    return {
+      id: u.id, kind, role: r.role, name: r.name,
+      phone: r.phone || null, username: r.username || null,
+      jobTitle: u.jobTitle, jobTitleId: u.jobTitleId,
+      perms: u.perms, permsOverride: u.permsOverride, positionPerms: u.positionPerms, drift: u.drift,
+      active: u.active, lastLoginAt: u.lastLoginAt, createdAt: u.createdAt,
+      courierId: r.courier_id || null, merchantId: r.merchant_id || null,
+      zone: c ? (c.zone || null) : null,
+      photoOwner: personOwner(r),
+      photo: photos.get(personOwner(r)) || null,
+      docs: r.courier_id ? (docs.get('courier:' + r.courier_id) || docs.blank) : null
+    };
+  });
+
+  const types = await repo.all('SELECT id, name, active FROM document_types ORDER BY sort, name');
+  return {
+    counts: {
+      couriers: people.filter((p) => p.kind === 'courier').length,
+      employees: people.filter((p) => p.kind === 'employee').length,
+      merchants: people.filter((p) => p.kind === 'merchant').length
+    },
+    people,
+    docTypes: types.map((t) => ({ id: t.id, name: t.name, active: !!Number(t.active) }))
+  };
+}
+
+/* شاشة المستخدمين (لمين معاه المستخدمين) */
+async function peopleList(ctx) {
+  requirePerm(ctx.user, 'users.manage');
+  return { status: 200, body: await peoplePayload(ctx.repo) };
+}
+
+/* صفحة صاحب الحساب — مفيش حد تاني بياخد منها حاجة */
+async function ceoPeople(ctx) {
+  requireCeo(ctx.user);
+  const body = await peoplePayload(ctx.repo);
+  body.ceo = true;
+  return { status: 200, body };
+}
+
 module.exports = {
   HttpError, STATUSES,
   bootstrap, changes, getShipment, createShipment, setStatus, collect,
@@ -1283,5 +2032,12 @@ module.exports = {
   statement, courierCash, createHandover, confirmHandover, moneySummary,
   listUsers, createUser, updateUser, setUserPin, listHandovers,
   listJobTitles, createJobTitle, updateJobTitle, deleteJobTitle, ensureDefaults,
-  createPayout, reversePayout, listPayouts
+  createPayout, reversePayout, listPayouts,
+  // الصور والأوراق وصفحة صاحب الحساب
+  setPhoto, removePhoto, getBlob, requireCeo,
+  listDocTypes, createDocType, updateDocType, deleteDocType,
+  courierDocuments, setCourierDoc, setCourierDocFile, removeCourierDocFile,
+  peopleList, ceoPeople, personOwner,
+  listCompanies, createCompany, updateCompany, companyDetail, companyCreateShipment, setCompanyRate,
+  companyDocuments, setCompanyDoc, setCompanyDocFile, removeCompanyDocFile
 };
