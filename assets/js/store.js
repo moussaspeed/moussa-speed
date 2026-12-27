@@ -320,18 +320,19 @@
   async function deleteDocType(id) {
     return api('/api/doc-types/' + encodeURIComponent(id), { method: 'DELETE', body: {} });
   }
-  const docBase = (kind, id) => (kind === 'company' ? '/api/companies/' : '/api/couriers/') + encodeURIComponent(id) + '/documents';
-  async function documents(kind, id) {
-    return api(docBase(kind, id));
+  /* صاحب الأوراق زي ما هو: 'courier:c1' أو 'user:u-x' أو 'company:co1' */
+  const docBase = (subject) => '/api/people/' + encodeURIComponent(subject) + '/documents';
+  async function documents(subject) {
+    return api(docBase(subject));
   }
-  async function setDocStatus(kind, id, typeId, status, note) {
-    return api(docBase(kind, id) + '/' + encodeURIComponent(typeId), { method: 'PATCH', body: { status, note: note || '' } });
+  async function setDocStatus(subject, typeId, status, note) {
+    return api(docBase(subject) + '/' + encodeURIComponent(typeId), { method: 'PATCH', body: { status, note: note || '' } });
   }
-  async function attachDocFile(kind, id, typeId, dataUrl, filename) {
-    return api(docBase(kind, id) + '/' + encodeURIComponent(typeId) + '/file', { method: 'PUT', body: { dataUrl, filename } });
+  async function attachDocFile(subject, typeId, dataUrl, filename) {
+    return api(docBase(subject) + '/' + encodeURIComponent(typeId) + '/file', { method: 'PUT', body: { dataUrl, filename } });
   }
-  async function removeDocFile(kind, id, typeId) {
-    return api(docBase(kind, id) + '/' + encodeURIComponent(typeId) + '/file', { method: 'DELETE', body: {} });
+  async function removeDocFile(subject, typeId) {
+    return api(docBase(subject) + '/' + encodeURIComponent(typeId) + '/file', { method: 'DELETE', body: {} });
   }
 
   /* ---------- الشركات المتعاقدة ---------- */
