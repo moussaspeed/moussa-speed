@@ -452,6 +452,7 @@
       ['عدد القطع', U.nfmt(s.pieces)],
       ['الوزن', s.weight + ' كجم'],
       ['طريقة الدفع', s.payment === 'prepaid' ? 'مدفوع مقدم' : 'الدفع عند الاستلام'],
+      ['مصدر الشحنة', s.companyId ? 'شركة متعاقدة — ' + U.esc(s.companyName || s.companyId) + (s.companyOrderRef ? ' · أوردر ' + U.esc(s.companyOrderRef) : '') : (m ? 'تاجر' : '—')],
       ['تاريخ الإنشاء', U.dt(s.createdAt)]
     ].map(([k, v]) => '<div><div class="k">' + k + '</div><div class="v">' + v + '</div></div>').join('');
 
@@ -473,8 +474,8 @@
       U.money((s.payment === 'prepaid' ? 0 : s.cod) + s.fee) + '</span></div>';
 
     const courierCard = c ? '<div class="card"><div class="card-head"><h3 class="card-title">المندوب</h3></div>' +
-      '<div class="card-body"><div class="person"><div class="avatar" style="width:38px;height:38px">' +
-      U.esc(c.name.split(' ')[0].slice(0, 2)) + '</div><div><div class="nm" style="font-size:13.5px">' + U.esc(c.name) +
+      '<div class="card-body"><div class="person">' + U.av(c.name, c.photo, 40, 'courier:' + c.id) +
+      '<div><div class="nm" style="font-size:13.5px">' + U.esc(c.name) +
       '</div><div class="sb">' + U.esc(c.zone) + '</div></div></div>' +
       '<div class="money-row" style="margin-top:8px"><span class="k">التليفون</span>' +
       '<span class="v mono" style="direction:ltr">' + U.esc(c.phone) + '</span></div>' +
@@ -486,13 +487,24 @@
       '<button class="btn btn-primary btn-block" id="assignCourier">' + U.icon('users') + 'تعيين مندوب</button></div></div>';
 
     const merchantCard = '<div class="card"><div class="card-head"><h3 class="card-title">التاجر</h3></div>' +
-      '<div class="card-body"><div class="person"><div class="avatar" style="width:38px;height:38px">' +
-      U.esc((m ? m.name : '؟').slice(0, 2)) + '</div><div><div class="nm" style="font-size:13.5px">' +
+      '<div class="card-body"><div class="person">' + U.av(m ? m.name : '؟', m ? m.photo : null, 40, m ? 'merchant:' + m.id : null) +
+      '<div><div class="nm" style="font-size:13.5px">' +
       U.esc(m ? m.name : '—') + '</div><div class="sb">' + U.esc(m ? m.city : '') + '</div></div></div>' +
       '<div class="money-row" style="margin-top:8px"><span class="k">التليفون</span>' +
       '<span class="v mono" style="direction:ltr">' + U.esc(m ? m.phone : '—') + '</span></div>' +
       '<div class="money-row"><span class="k">شحنات التاجر</span><span class="v">' +
       db.shipments.filter((x) => x.merchantId === s.merchantId).length + '</span></div></div></div>';
+
+    const companyCard = s.companyId
+      ? '<div class="card"><div class="card-head"><h3 class="card-title">الشركة المتعاقدة</h3></div>' +
+        '<div class="card-body"><div class="person">' + U.av(s.companyName || '؟', null, 40, 'company:' + s.companyId) +
+        '<div><div class="nm" style="font-size:13.5px">' + U.esc(s.companyName || s.companyId) + '</div>' +
+        '<div class="sb">شحنة شركة — مش تاجر</div></div></div>' +
+        (s.companyOrderRef ? '<div class="money-row" style="margin-top:8px"><span class="k">رقم الأوردر</span>' +
+          '<span class="v mono" dir="ltr">' + U.esc(s.companyOrderRef) + '</span></div>' : '') +
+        '<div class="money-row"><span class="k">سعر الشحن (اتفاق الشركة)</span><span class="v">' + U.money(s.fee) + '</span></div>' +
+        '</div></div>'
+      : '';
 
     const html = '<div class="crumbs" style="margin-bottom:10px"><a href="#/shipments">الشحنات</a> <span>/</span> <b>' + s.id + '</b></div>' +
       '<div class="detail-head"><div><div class="track-big mono">' + s.id + '</div>' +
@@ -517,7 +529,7 @@
       '<div class="card-body"><div class="timeline">' + tl + '</div></div></div>' +
       '</div><div class="stack">' +
       '<div class="card"><div class="card-head"><h3 class="card-title">المبالغ</h3></div>' +
-      '<div class="card-body">' + money + '</div></div>' + courierCard + merchantCard + '</div></div>';
+      '<div class="card-body">' + money + '</div></div>' + courierCard + (s.companyId ? companyCard : merchantCard) + '</div></div>';
 
     return {
       nav: 'shipments', crumb: 'الشحنة ' + s.id, html,
@@ -552,8 +564,8 @@
         root.querySelector('#changeStatus').addEventListener('click', openStatus);
         const openAssign = () => {
           const body = '<div class="status-menu">' + db.couriers.map((cr) =>
-            '<button class="status-opt" data-c="' + cr.id + '"><span class="avatar" style="width:24px;height:24px;border-radius:7px;font-size:10px">' +
-            U.esc(cr.name.slice(0, 1)) + '</span><span>' + U.esc(cr.name) + '</span>' +
+            '<button class="status-opt" data-c="' + cr.id + '">' + U.av(cr.name, cr.photo, 26, 'courier:' + cr.id) +
+            '<span>' + U.esc(cr.name) + '</span>' +
             '<span class="k">' + U.esc(cr.zone) + '</span></button>').join('') + '</div>';
           U.modal('تعيين مندوب للشحنة', body, '<button class="btn" id="mc">إلغاء</button>', (scrim, done) => {
             scrim.querySelector('#mc').addEventListener('click', done);
@@ -831,11 +843,16 @@
       const open = list.filter((s) => ['ready', 'transit', 'postponed'].includes(s.status)).length;
       const cash = list.filter((s) => s.codCollected).reduce((a, s) => a + s.cod, 0);
       const rate = list.length ? Math.round((done / list.length) * 100) : 0;
+      const papers = c.docs && c.docs.total
+        ? (c.docs.missing
+          ? '<span class="doc-badge miss">ناقص ' + U.nfmt(c.docs.missing) + ' ورقة</span>'
+          : '<span class="doc-badge ok">الأوراق كاملة</span>')
+        : '';
       return '<div class="card"><div class="card-body">' +
-        '<div class="person"><div class="avatar" style="width:40px;height:40px;border-radius:12px">' +
-        U.esc(c.name.slice(0, 2)) + '</div><div><div class="nm" style="font-size:13.5px">' + U.esc(c.name) +
+        '<div class="person">' + U.av(c.name, c.photo, 44, 'courier:' + c.id) + '<div><div class="nm" style="font-size:13.5px">' + U.esc(c.name) +
         '</div><div class="sb">' + U.esc(c.zone) + '</div></div>' +
         '<a class="icon-btn" href="tel:' + c.phone + '" style="margin-inline-start:auto">' + U.icon('phone') + '</a></div>' +
+        (papers ? '<div style="margin-top:8px">' + papers + '</div>' : '') +
         '<div class="grid g-3" style="gap:8px;margin-top:12px">' +
         '<div style="background:#0E1114;border:1px solid var(--line-soft);border-radius:9px;padding:8px 10px">' +
         '<div style="font-size:10px;color:var(--dim)">معاه حاليًا</div><div style="font-size:15px;font-weight:800">' + open + '</div></div>' +
