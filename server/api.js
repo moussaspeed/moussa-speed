@@ -2090,6 +2090,8 @@ const CALC_FREE_WEIGHT = 5;   // السعر في القائمة للشحنة ل�
 function requirePricer(user) {
   if (!user) throw new HttpError(401, 'UNAUTHENTICATED', 'لازم تسجّل الدخول الأول.');
   if (user.role === 'admin') return;
+  /* التاجر بيحسب بسعرُه المتفق — من غير ما يشوف أسعار حد تاني */
+  if (user.role === 'merchant' && user.merchant_id) return;
   const perms = user.perms || [];
   if (user.role === 'employee' && (perms.indexOf('shipments.create') >= 0 || perms.indexOf('rates.manage') >= 0 || perms.indexOf('money.view') >= 0)) return;
   throw forbidden('الحاسبة دي للي بيسعّر الشحنات بس.');
@@ -2097,6 +2099,21 @@ function requirePricer(user) {
 
 async function calcOptions(ctx) {
   requirePricer(ctx.user);
+  if (ctx.user.role === 'merchant') {
+    const mine = await ratesFor(ctx.repo, ctx.user.merchant_id);
+    const m = await ctx.repo.get('SELECT id, name FROM merchants WHERE id = ?', [ctx.user.merchant_id]);
+    return {
+      status: 200,
+      body: {
+        governorates: mine.map((g) => ({ name: g.name, fee: Number(g.fee) })),
+        merchants: [], companies: [],
+        self: { kind: 'merchant', id: m ? m.id : null, name: m ? m.name : '' },
+        allowOverride: false,
+        freeWeight: CALC_FREE_WEIGHT,
+        maxWeight: 200
+      }
+    };
+  }
   const govs = await ctx.repo.all('SELECT name, fee FROM governorates ORDER BY sort');
   const merchants = await ctx.repo.all('SELECT id, name FROM merchants ORDER BY name');
   const companies = await ctx.repo.all('SELECT id, name FROM companies WHERE active = 1 ORDER BY name');
@@ -2106,6 +2123,8 @@ async function calcOptions(ctx) {
       governorates: govs.map((g) => ({ name: g.name, fee: Number(g.fee) })),
       merchants: merchants.map((m) => ({ id: m.id, name: m.name })),
       companies: companies.map((c) => ({ id: c.id, name: c.name })),
+      self: null,
+      allowOverride: true,
       freeWeight: CALC_FREE_WEIGHT,
       maxWeight: 200
     }
@@ -2120,11 +2139,13 @@ async function calcQuote(ctx) {
   if (!gov) throw bad('اختار محافظة من القائمة');
   const listFee = Number(gov.fee);
 
-  /* الجهة: تاجر أو شركة متعاقدة — سعرها المتفق بدل سعر المحافظة */
+  /* الجهة: تاجر أو شركة متعاقدة — سعرها المتفق بدل سعر المحافظة.
+     التاجر اللي داخل بحسابه: الجهة هي هو، ومفيش سعر مخصوص — السعر سعره هو. */
   let party = null;
   let rateFee = listFee;
   let source = 'governorate';
-  const partyKey = String(q.party || '').trim();
+  const selfMerchant = ctx.user.role === 'merchant' && ctx.user.merchant_id;
+  const partyKey = selfMerchant ? ('merchant:' + ctx.user.merchant_id) : String(q.party || '').trim();
   if (partyKey) {
     const cut = partyKey.indexOf(':');
     const kind = cut < 0 ? partyKey : partyKey.slice(0, cut);
@@ -2148,7 +2169,7 @@ async function calcQuote(ctx) {
 
   /* سعر مخصوص للمرة دي: بيتحسب هنا بس، ومش بيلمس القائمة ومش بيتسجل */
   let overrideFee = null;
-  if (q.fee != null && String(q.fee).trim() !== '') overrideFee = int(q.fee, 0, 9999, 'السعر');
+  if (!selfMerchant && q.fee != null && String(q.fee).trim() !== '') overrideFee = int(q.fee, 0, 9999, 'السعر');
 
   const fee = overrideFee == null ? rateFee : overrideFee;
   const weight = num(q.weight == null || q.weight === '' ? 1 : q.weight, 0.1, 200, 'الوزن');
@@ -2181,7 +2202,8 @@ async function calcQuote(ctx) {
         prepaid,
         cod,
         total: fee + cod,
-        net: party ? cod - fee : null
+        net: party ? cod - fee : null,
+        allowOverride: !selfMerchant
       }
     }
   };

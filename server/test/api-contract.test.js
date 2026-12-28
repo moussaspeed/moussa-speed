@@ -821,7 +821,8 @@ const H = require('./helpers');
     r = await anon.get('/api/calc/options');
     H.check('calculator options need a login (401)', r.status === 401, r);
     r = await m1.get('/api/calc/options');
-    H.check('a merchant cannot open the calculator (403)', r.status === 403, r);
+    H.check('a merchant opens the calculator scoped to himself (200)', r.status === 200 &&
+      r.body.self && r.body.self.id === 'm1' && r.body.allowOverride === false, r.status);
     r = await c1.get('/api/calc/quote?governorate=' + CAIRO + '&cod=500');
     H.check('a courier cannot price (403)', r.status === 403, r);
     r = await emp.get('/api/calc/options');
@@ -870,6 +871,30 @@ const H = require('./helpers');
     H.check('a negative one-off price is refused (400)', r.status === 400, r);
     r = await admin.get('/api/calc/quote?governorate=' + CAIRO + '&party=merchant:nobody');
     H.check('an unknown party is refused (400)', r.status === 400, r);
+
+    console.log('\n[calculator in the merchant portal]');
+    r = await m1.get('/api/calc/options');
+    H.check('a merchant opens the calculator on his own rates (200)', r.status === 200 &&
+      r.body.governorates.some((g) => g.name === 'القاهرة' && g.fee === 35), r.status);
+    H.check('he gets no list of other merchants or companies',
+      r.body.merchants.length === 0 && r.body.companies.length === 0, r.body.merchants);
+    H.check('and no one-off price for a merchant', r.body.allowOverride === false, r.body.allowOverride);
+    r = await m1.get('/api/calc/quote?governorate=' + CAIRO + '&cod=500');
+    H.check("his quote uses his agreed rate automatically",
+      r.body.quote.fee === 35 && r.body.quote.rate.source === 'merchant' && r.body.quote.party.id === 'm1', r.body.quote);
+    H.check('and it tells him what lands with him',
+      r.body.quote.net === 465 && r.body.quote.total === 535, r.body.quote);
+    r = await m1.get('/api/calc/quote?governorate=' + CAIRO + '&cod=500&party=merchant:m4');
+    H.check('he cannot price himself on another merchant\'s rate',
+      r.body.quote.party.id === 'm1' && r.body.quote.fee === 35, r.body.quote);
+    r = await m1.get('/api/calc/quote?governorate=' + CAIRO + '&cod=500&fee=1');
+    H.check('and cannot set his own price through the calculator',
+      r.body.quote.fee === 35 && r.body.quote.override === null && r.body.quote.allowOverride === false, r.body.quote);
+    r = await m1.get('/api/calc/quote?governorate=' + CAIRO + '&cod=500&prepaid=1');
+    H.check('prepaid works in his portal too', r.body.quote.cod === 0 && r.body.quote.total === 35, r.body.quote);
+    r = await admin.get('/api/calc/options');
+    H.check('the office still gets the party list and the one-off price',
+      r.body.allowOverride === true && r.body.merchants.length > 0, r.body.allowOverride);
 
     console.log('\n[transport guards]');
     r = await admin.post('/api/shipments/bulk-status', JSON.stringify({ ids: [], status: 'ready' }), { 'content-type': 'text/plain' });

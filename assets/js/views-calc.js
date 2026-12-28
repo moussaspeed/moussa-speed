@@ -20,6 +20,8 @@
   }
 
   function page() {
+    const me = S.me() || {};
+    const isMerchant = me.role === 'merchant';
     const st = {
       options: null,
       gov: '',
@@ -36,11 +38,13 @@
     const html =
       '<div class="calc">' +
         '<div class="calc-head"><h1 class="page-title">حاسبة الشحن</h1>' +
-          '<div class="page-sub">حساب سريع — مش بيتسجل ولا بيعمل شحنة</div></div>' +
+          '<div class="page-sub">' + (isMerchant
+            ? 'احسب شحن أي أوردر بسعرك المتفق — مش بيتسجل ولا بيعمل شحنة'
+            : 'حساب سريع — مش بيتسجل ولا بيعمل شحنة') + '</div></div>' +
 
-        '<div class="calc-picks">' +
+        '<div class="calc-picks' + (isMerchant ? ' one' : '') + '">' +
           '<label class="calc-lab">المحافظة<select class="inp" id="kGov"></select></label>' +
-          '<label class="calc-lab">الجهة<select class="inp" id="kParty"></select></label>' +
+          (isMerchant ? '' : '<label class="calc-lab">الجهة<select class="inp" id="kParty"></select></label>') +
         '</div>' +
 
         '<div class="seg calc-pay" id="kPay">' +
@@ -49,7 +53,7 @@
         '</div>' +
 
         '<div class="calc-result">' +
-          '<div class="cr-total"><span>الإجمالي</span><b id="kTotal">—</b></div>' +
+          '<div class="cr-total"><span id="kTotalLbl">الإجمالي</span><b id="kTotal">—</b></div>' +
           '<div class="cr-grid">' +
             '<div><span>سعر الشحن</span><b id="kFee">—</b><i id="kFeeSrc"></i></div>' +
             '<div><span>المندوب بيحصّل من العميل</span><b id="kCollect">—</b><i id="kCollectSrc"></i></div>' +
@@ -70,7 +74,7 @@
           '<button type="button" data-k="back" class="fn" id="kBack">مسح</button>' +
         '</div>' +
 
-        '<div class="calc-ovr">' +
+        (isMerchant ? '' : '<div class="calc-ovr">' +
           '<div class="ovr-head">' +
             '<div class="ovr-t">سعر مخصوص للمرة دي</div>' +
             '<button class="btn btn-sm" id="kOvrClear" hidden>رجّع سعر القائمة</button>' +
@@ -78,7 +82,7 @@
           '<div class="ovr-s">السعر اللي هنا للحساب بس — مش بيغيّر قائمة أسعارك ومش بيتسجل.</div>' +
           '<div class="inp-suffix"><input class="inp" id="kOvr" type="number" inputmode="numeric" min="0" max="9999" placeholder="اكتب سعر تاني لو عايز"><span class="sfx">ج.م</span></div>' +
           (canSetRates() ? '<button class="calc-link" id="kRateLink">تغيير سعر المحافظة في «أسعار الشحن»</button>' : '') +
-        '</div>' +
+        '</div>') +
 
         '<div class="calc-err" id="kErr" hidden></div>' +
       '</div>';
@@ -116,6 +120,10 @@
 
     function paintQuote(root, q) {
       root.querySelector('#kTotal').textContent = money(q.total);
+      /* فوق ٥ كجم: الرقم مش سعر نهائي، والزيادة بالاتفاق مع المكتب */
+      root.querySelector('#kTotalLbl').textContent = q.overWeight
+        ? 'الإجمالي لحد ' + q.freeWeight + ' كجم'
+        : 'الإجمالي';
       const feeEl = root.querySelector('#kFee');
       feeEl.textContent = money(q.fee);
       feeEl.classList.toggle('ovr', q.override != null);
@@ -125,7 +133,8 @@
       if (q.override != null) {
         src.textContent = 'سعر مخصوص للمرة دي — القائمة ' + money(q.rate.fee);
       } else if (q.rate.agreed) {
-        src.textContent = q.rate.label + (q.rate.diff ? ' — القائمة ' + money(q.rate.listFee) : '');
+        const lbl = isMerchant ? 'سعرك المتفق' : q.rate.label;
+        src.textContent = lbl + (q.rate.diff ? ' — القائمة ' + money(q.rate.listFee) : '');
       } else if (q.party) {
         src.textContent = 'سعر المحافظة — مفيش سعر متفق للجهة';
       } else {
@@ -136,14 +145,20 @@
       root.querySelector('#kCollectSrc').textContent = q.prepaid
         ? 'مفيش تحصيل من العميل'
         : (!q.party ? 'بيتحصّل من العميل عند التسليم'
-          : (q.party.kind === 'merchant' ? 'التاجر هيوصله ' + money(q.net) + ' بعد خصم الشحن' : 'بسعر متفق مع الشركة'));
+          : (q.party.kind === 'merchant'
+            ? (isMerchant ? 'هيوصلك ' + money(q.net) + ' بعد خصم الشحن'
+              : 'التاجر هيوصله ' + money(q.net) + ' بعد خصم الشحن')
+            : 'بسعر متفق مع الشركة'));
 
       const note = root.querySelector('#kNote');
       if (q.overWeight) {
         note.hidden = false;
-        note.textContent = 'الوزن ' + q.weight + ' كجم — السعر في القائمة لحد ' + q.freeWeight + ' كجم، والزيادة بالاتفاق مع المندوب.';
+        note.className = 'cr-note warn';
+        note.textContent = 'الوزن ' + q.weight + ' كجم — السعر لحد ' + q.freeWeight +
+          ' كجم بس، والزيادة فوق كده بالاتفاق مع المكتب. الرقم فوق مش سعر نهائي للشحنة دي.';
       } else {
         note.hidden = true;
+        note.className = 'cr-note';
         note.textContent = '';
       }
       root.querySelector('#kErr').hidden = true;
@@ -197,7 +212,7 @@
           '<option value="' + U.esc(g.name) + '">' + U.esc(g.name) + ' — ' + U.nfmt(g.fee) + ' ج.م</option>').join('');
 
         const partySel = root.querySelector('#kParty');
-        partySel.innerHTML = '<option value="">بدون جهة (سعر المحافظة)</option>' +
+        if (partySel) partySel.innerHTML = '<option value="">بدون جهة (سعر المحافظة)</option>' +
           (opts.merchants.length ? '<optgroup label="تجار">' + opts.merchants.map((m) =>
             '<option value="merchant:' + U.esc(m.id) + '">' + U.esc(m.name) + '</option>').join('') + '</optgroup>' : '') +
           (opts.companies.length ? '<optgroup label="شركات متعاقدة">' + opts.companies.map((c) =>
@@ -213,7 +228,7 @@
           syncRateLink();
           refresh(root);
         });
-        partySel.addEventListener('change', () => {
+        if (partySel) partySel.addEventListener('change', () => {
           st.party = partySel.value;
           refresh(root);
         });
@@ -266,6 +281,7 @@
         /* السعر المخصوص للمرة دي */
         const ovr = root.querySelector('#kOvr');
         const clearBtn = root.querySelector('#kOvrClear');
+        if (ovr && clearBtn) {
         ovr.addEventListener('input', () => {
           const raw = String(ovr.value || '').trim();
           if (raw === '') st.override = null;
@@ -279,6 +295,7 @@
           clearBtn.hidden = true;
           refresh(root);
         });
+        }
 
         /* تغيير السعر الحقيقي من شاشة أسعار الشحن — مش من هنا */
         const link = root.querySelector('#kRateLink');

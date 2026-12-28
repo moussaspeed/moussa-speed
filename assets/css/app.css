@@ -856,6 +856,7 @@ table.tbl tfoot td{padding:10px 12px;font-weight:800;border-top:1px solid var(--
 .calc-head .page-title{font-size:20px}
 .calc-head .page-sub{margin-top:0}
 .calc-picks{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.calc-picks.one{grid-template-columns:1fr}
 .calc-lab{display:block;font-size:10.5px;font-weight:700;color:var(--muted)}
 .calc-lab select{width:100%;margin-top:3px;height:40px;font-size:13px;font-weight:700;padding-inline:9px}
 .calc-pay{width:100%;display:grid;grid-template-columns:1fr 1fr}
@@ -871,6 +872,7 @@ table.tbl tfoot td{padding:10px 12px;font-weight:800;border-top:1px solid var(--
 .cr-grid b.ovr{color:var(--amber)}
 .cr-grid i{display:block;font-style:normal;font-size:9.5px;color:var(--dim);margin-top:2px;line-height:1.45}
 .cr-note{font-size:10px;color:var(--amber);margin-top:6px;line-height:1.5}
+.cr-note.warn{font-size:10.5px;font-weight:700;background:rgba(233,180,76,.10);border:1px solid rgba(233,180,76,.28);border-radius:9px;padding:6px 9px;margin-top:7px}
 .calc-which{width:100%;display:grid;grid-template-columns:1fr 1fr}
 .calc-which button{height:26px;font-size:11px}
 .calc-which button:disabled{opacity:.4}

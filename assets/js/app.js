@@ -164,6 +164,7 @@
     { id: 'mhome', label: 'الرئيسية', icon: 'grid', href: '#/merchant' },
     { id: 'mship', label: 'شحناتي', icon: 'box', href: '#/merchant/shipments' },
     { id: 'mnew', label: 'شحنة جديدة', icon: 'plus', href: '#/merchant/new' },
+    { id: 'mcalc', label: 'حاسبة الشحن', icon: 'scale', href: '#/merchant/calc' },
     { id: 'mpick', label: 'طلب استلام', icon: 'truck', href: '#/merchant/pickups' },
     { group: 'الحساب' },
     { id: 'statement', label: 'كشف حسابي', icon: 'money', href: '#/merchant/statement' }
@@ -409,6 +410,7 @@
       let v;
       if (sub === 'shipments') v = window.MS_MERCHANT.shipments();
       else if (sub === 'new') v = window.MS_MERCHANT.newShipment();
+      else if (sub === 'calc') v = window.MS_CALC.page();
       else if (sub === 'pickups') v = window.MS_MERCHANT.pickups();
       else if (sub === 'statement') v = window.MS_MONEY.statement(db.me.merchantId, {});
       else v = window.MS_MERCHANT.home();
