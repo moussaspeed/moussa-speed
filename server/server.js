@@ -102,6 +102,8 @@ const ROUTES = [
   ['POST', /^\/api\/shipments\/([A-Za-z0-9\-_]+)\/collect$/, API.collect],
   ['PATCH', /^\/api\/shipments\/([A-Za-z0-9\-_]+)\/courier$/, API.assignCourier],
   ['PATCH', /^\/api\/rates\/(.+)$/, API.setRate, ['name']],
+  ['GET', /^\/api\/calc\/options$/, API.calcOptions],
+  ['GET', /^\/api\/calc\/quote$/, API.calcQuote],
   ['GET', /^\/api\/audit$/, API.auditList],
   ['GET', /^\/api\/job-titles$/, API.listJobTitles],
   ['POST', /^\/api\/job-titles$/, API.createJobTitle],

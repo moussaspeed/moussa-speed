@@ -884,11 +884,14 @@
   }
 
   /* ---------- أسعار الشحن ---------- */
-  function rates() {
+  function rates(focusGov) {
     const db = S.get();
+    let focus = focusGov ? String(focusGov) : '';
+    try { focus = decodeURIComponent(focus); } catch (e) { /* خليه زي ما هو */ }
     const rows = db.governorates.map((g, i) => {
       const count = db.shipments.filter((s) => s.governorate === g.name).length;
-      return '<tr><td class="td-muted" style="width:40px">' + (i + 1) + '</td>' +
+      return '<tr' + (g.name === focus ? ' class="hl"' : '') + ' data-gov="' + U.esc(g.name) + '">' +
+        '<td class="td-muted" style="width:40px">' + (i + 1) + '</td>' +
         '<td style="font-weight:600">' + U.esc(g.name) + '</td>' +
         '<td class="td-muted">' + count + ' شحنة</td>' +
         '<td style="width:130px"><div class="inp-suffix"><input class="inp rateInp" data-gov="' + U.esc(g.name) +
@@ -938,6 +941,14 @@
             U.toast(err.message || 'تعذّر حفظ الأسعار', 'warn');
           } finally { btn.disabled = false; }
         });
+
+        /* جاي من الحاسبة: نوديه على سطر المحافظة اللي هو شغال عليها */
+        if (focus) {
+          const row = root.querySelector('tr.hl');
+          const inp = row && row.querySelector('.rateInp');
+          if (row) row.scrollIntoView({ block: 'center' });
+          if (inp) { inp.focus(); inp.select(); }
+        }
       }
     };
   }

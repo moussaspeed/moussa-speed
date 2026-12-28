@@ -847,3 +847,70 @@ table.tbl tfoot td{padding:10px 12px;font-weight:800;border-top:1px solid var(--
   .scrim{padding:10px}
   .modal-tall .modal-body{max-height:64vh;overflow:auto}
 }
+
+/* ===== حاسبة الشحن ===== */
+.tbl tr.hl td{background:rgba(225,37,27,.10)}
+.tbl tr.hl td:first-child{box-shadow:inset 3px 0 0 var(--accent)}
+.calc{max-width:520px;margin:0 auto;display:flex;flex-direction:column;gap:8px}
+.calc-head{display:flex;align-items:baseline;gap:9px;flex-wrap:wrap}
+.calc-head .page-title{font-size:20px}
+.calc-head .page-sub{margin-top:0}
+.calc-picks{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.calc-lab{display:block;font-size:10.5px;font-weight:700;color:var(--muted)}
+.calc-lab select{width:100%;margin-top:3px;height:40px;font-size:13px;font-weight:700;padding-inline:9px}
+.calc-pay{width:100%;display:grid;grid-template-columns:1fr 1fr}
+.calc-pay button{height:29px}
+.calc-result{background:var(--surface);border:1px solid var(--line-soft);border-radius:14px;padding:9px 12px 10px}
+.cr-total{display:flex;align-items:baseline;justify-content:space-between;gap:10px}
+.cr-total span{font-size:11.5px;font-weight:800;color:var(--muted)}
+.cr-total b{font-size:29px;font-weight:800;letter-spacing:-.6px;font-variant-numeric:tabular-nums;line-height:1.15}
+.cr-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:7px;padding-top:7px;border-top:1px dashed var(--line)}
+.cr-grid > div{min-width:0}
+.cr-grid span{display:block;font-size:10px;font-weight:700;color:var(--dim)}
+.cr-grid b{display:block;font-size:16px;font-weight:800;font-variant-numeric:tabular-nums;margin-top:1px}
+.cr-grid b.ovr{color:var(--amber)}
+.cr-grid i{display:block;font-style:normal;font-size:9.5px;color:var(--dim);margin-top:2px;line-height:1.45}
+.cr-note{font-size:10px;color:var(--amber);margin-top:6px;line-height:1.5}
+.calc-which{width:100%;display:grid;grid-template-columns:1fr 1fr}
+.calc-which button{height:26px;font-size:11px}
+.calc-which button:disabled{opacity:.4}
+.calc-display{display:flex;align-items:center;justify-content:flex-start;gap:6px;background:var(--surface);
+  border:1px solid var(--line);border-radius:12px;padding:0 13px;height:48px}
+.calc-display b{font-size:26px;font-weight:800;font-variant-numeric:tabular-nums;letter-spacing:-.5px}
+.calc-display span{font-size:11.5px;color:var(--dim);font-weight:700}
+.keypad{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.keypad button{height:42px;border-radius:11px;border:1px solid var(--line);background:var(--surface-2);
+  color:var(--text);font-family:inherit;font-size:18px;font-weight:800;display:grid;place-items:center}
+.keypad button:active{background:var(--surface-3);transform:translateY(1px)}
+.keypad button.fn{font-size:15px;color:var(--muted)}
+.keypad button.fn svg{width:16px;height:16px}
+.calc-ovr{background:var(--surface);border:1px solid var(--line-soft);border-radius:13px;padding:9px 11px 10px}
+.ovr-head{display:flex;align-items:center;gap:8px}
+.ovr-t{font-size:12px;font-weight:800}
+.ovr-head .btn{margin-inline-start:auto;flex:none}
+.ovr-s{font-size:10px;color:var(--dim);margin-top:2px;line-height:1.5}
+.calc-ovr .inp-suffix{margin-top:6px}
+.calc-ovr .inp{height:34px;font-size:14px;font-weight:700}
+.calc-ovr .inp-suffix .sfx{top:8px}
+.calc-link{background:none;border:0;padding:7px 0 0;color:var(--gold);font-family:inherit;
+  font-size:11px;font-weight:800;text-align:start;width:100%}
+.calc-link:hover{text-decoration:underline}
+.calc-err{margin-top:2px;font-size:11.5px;color:var(--amber);background:rgba(233,180,76,.10);
+  border:1px solid rgba(233,180,76,.26);border-radius:10px;padding:7px 10px}
+.calc [hidden]{display:none !important}
+
+@media (max-width:430px){
+  .calc{gap:6px;padding-bottom:2px}
+  .calc-head .page-title{font-size:18px}
+  .calc-head .page-sub{font-size:11px}
+  .calc-lab select{height:37px;font-size:12.5px}
+  .calc-pay button{height:27px}
+  .cr-total b{font-size:25px}
+  .calc-result{padding:8px 11px 9px}
+  .cr-grid{margin-top:6px;padding-top:6px}
+  .keypad{gap:5px}
+  .keypad button{height:37px;font-size:17px}
+  .calc-display{height:42px}
+  .calc-display b{font-size:22px}
+  .calc-ovr{padding:8px 10px 9px}
+}

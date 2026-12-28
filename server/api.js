@@ -2074,6 +2074,112 @@ async function ceoPeople(ctx) {
   return { status: 200, body };
 }
 
+/* ---------- حاسبة الشحن ----------
+   حاسبة على الكاونتر: بتحسب بس، مش بتعمل شحنة ولا بتسجّل أي مبلغ.
+   السعر بيجي من نفس جدول أسعار المحافظات (أو سعر التاجر/الشركة المتفق) عشان مايبعدش عن اللي بيتحصّل فعلاً. */
+const CALC_FREE_WEIGHT = 5;   // السعر في القائمة للشحنة لحد ٥ كجم، والزيادة بالاتفاق مع المندوب
+
+/* مين يقدر يستخدم الحاسبة: اللي بيعمل شحنة أو بيسعّرها أو بيشوف الفلوس */
+function requirePricer(user) {
+  if (!user) throw new HttpError(401, 'UNAUTHENTICATED', 'لازم تسجّل الدخول الأول.');
+  if (user.role === 'admin') return;
+  const perms = user.perms || [];
+  if (user.role === 'employee' && (perms.indexOf('shipments.create') >= 0 || perms.indexOf('rates.manage') >= 0 || perms.indexOf('money.view') >= 0)) return;
+  throw forbidden('الحاسبة دي للي بيسعّر الشحنات بس.');
+}
+
+async function calcOptions(ctx) {
+  requirePricer(ctx.user);
+  const govs = await ctx.repo.all('SELECT name, fee FROM governorates ORDER BY sort');
+  const merchants = await ctx.repo.all('SELECT id, name FROM merchants ORDER BY name');
+  const companies = await ctx.repo.all('SELECT id, name FROM companies WHERE active = 1 ORDER BY name');
+  return {
+    status: 200,
+    body: {
+      governorates: govs.map((g) => ({ name: g.name, fee: Number(g.fee) })),
+      merchants: merchants.map((m) => ({ id: m.id, name: m.name })),
+      companies: companies.map((c) => ({ id: c.id, name: c.name })),
+      freeWeight: CALC_FREE_WEIGHT,
+      maxWeight: 200
+    }
+  };
+}
+
+async function calcQuote(ctx) {
+  requirePricer(ctx.user);
+  const repo = ctx.repo;
+  const q = ctx.query || {};
+  const gov = await repo.get('SELECT name, fee FROM governorates WHERE name = ?', [String(q.governorate || '')]);
+  if (!gov) throw bad('اختار محافظة من القائمة');
+  const listFee = Number(gov.fee);
+
+  /* الجهة: تاجر أو شركة متعاقدة — سعرها المتفق بدل سعر المحافظة */
+  let party = null;
+  let rateFee = listFee;
+  let source = 'governorate';
+  const partyKey = String(q.party || '').trim();
+  if (partyKey) {
+    const cut = partyKey.indexOf(':');
+    const kind = cut < 0 ? partyKey : partyKey.slice(0, cut);
+    const pid = cut < 0 ? '' : partyKey.slice(cut + 1);
+    if (kind === 'merchant') {
+      const m = await repo.get('SELECT id, name FROM merchants WHERE id = ?', [pid]);
+      if (!m) throw bad('التاجر مش موجود');
+      party = { kind: 'merchant', id: m.id, name: m.name };
+      const r = await repo.get('SELECT fee FROM merchant_rates WHERE merchant_id = ? AND governorate = ?', [m.id, gov.name]);
+      if (r) { rateFee = Number(r.fee); source = 'merchant'; }
+    } else if (kind === 'company') {
+      const c = await repo.get('SELECT id, name FROM companies WHERE id = ?', [pid]);
+      if (!c) throw bad('الشركة مش موجودة');
+      party = { kind: 'company', id: c.id, name: c.name };
+      const r = await repo.get('SELECT fee FROM company_rates WHERE company_id = ? AND governorate = ?', [c.id, gov.name]);
+      if (r) { rateFee = Number(r.fee); source = 'company'; }
+    } else {
+      throw bad('جهة غير معروفة');
+    }
+  }
+
+  /* سعر مخصوص للمرة دي: بيتحسب هنا بس، ومش بيلمس القائمة ومش بيتسجل */
+  let overrideFee = null;
+  if (q.fee != null && String(q.fee).trim() !== '') overrideFee = int(q.fee, 0, 9999, 'السعر');
+
+  const fee = overrideFee == null ? rateFee : overrideFee;
+  const weight = num(q.weight == null || q.weight === '' ? 1 : q.weight, 0.1, 200, 'الوزن');
+  const prepaid = String(q.prepaid || '') === '1' || q.prepaid === 'true';
+  const cod = prepaid ? 0 : int(q.cod == null || q.cod === '' ? 0 : q.cod, 0, 1000000, 'المبلغ');
+
+  const label = source === 'merchant' ? 'سعر التاجر المتفق'
+    : source === 'company' ? 'سعر الشركة المتفق'
+    : (party ? 'سعر المحافظة — مفيش سعر متفق للجهة' : 'سعر المحافظة');
+
+  return {
+    status: 200,
+    body: {
+      quote: {
+        governorate: gov.name,
+        party,
+        rate: {
+          fee: rateFee,
+          listFee,
+          source,
+          label,
+          agreed: source !== 'governorate',
+          diff: rateFee - listFee
+        },
+        override: overrideFee,
+        fee,
+        weight,
+        freeWeight: CALC_FREE_WEIGHT,
+        overWeight: weight > CALC_FREE_WEIGHT,
+        prepaid,
+        cod,
+        total: fee + cod,
+        net: party ? cod - fee : null
+      }
+    }
+  };
+}
+
 module.exports = {
   HttpError, STATUSES,
   bootstrap, changes, getShipment, createShipment, setStatus, collect,
@@ -2091,5 +2197,7 @@ module.exports = {
   peopleList, ceoPeople, personOwner,
   subjectDocuments, setSubjectDocStatus, setSubjectDocFileEndpoint, removeSubjectDocFileEndpoint,
   listCompanies, createCompany, updateCompany, companyDetail, companyCreateShipment, setCompanyRate,
-  companyDocuments, setCompanyDoc, setCompanyDocFile, removeCompanyDocFile
+  companyDocuments, setCompanyDoc, setCompanyDocFile, removeCompanyDocFile,
+  // حاسبة الشحن
+  calcOptions, calcQuote
 };

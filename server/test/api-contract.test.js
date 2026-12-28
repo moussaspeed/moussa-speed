@@ -753,6 +753,106 @@ const H = require('./helpers');
     r = await admin.post('/api/users', { role: 'employee', name: 'موظف ببريد', phone: '01099990051', pin: '9911', email: 'second@moussaspeed.com' });
     H.check('an account can be created with an email (201)', r.status === 201 && r.body.user.email === 'second@moussaspeed.com', r);
 
+    console.log('\n[paperwork for employees too]');
+    r = await admin.post('/api/users', { role: 'employee', name: 'موظف بأوراق', phone: '01099990061', pin: '1213', jobTitleId: mgrTitle });
+    H.check('an employee is created for the paperwork test (201)', r.status === 201, r);
+    const empDocId = r.body.user.id;
+    r = await admin.post('/api/doc-types', { name: 'شهادة خبرة', scope: 'employee' });
+    H.check('a document is added to the employee list (201)', r.status === 201 && r.body.type.scope === 'employee', r);
+    const dtEmp = r.body.type.id;
+    r = await admin.get('/api/doc-types?scope=employee');
+    H.check('the employee list carries it and the seeded employee papers', r.status === 200 &&
+      r.body.types.some((t) => t.id === dtEmp) && r.body.types.length >= 2, r.body.types && r.body.types.length);
+    r = await admin.get('/api/doc-types?scope=courier');
+    H.check('and it does not leak into the courier list', r.status === 200 && !r.body.types.some((t) => t.id === dtEmp), null);
+
+    r = await admin.get('/api/people/user:' + empDocId + '/documents');
+    H.check('an employee starts with every paper missing', r.status === 200 && r.body.scope === 'employee' &&
+      r.body.counts.total >= 2 && r.body.counts.missing === r.body.counts.total, r.body.counts);
+    r = await admin.patch('/api/people/user:' + empDocId + '/documents/' + dtEmp, { status: 'submitted' });
+    H.check('an employee paper is marked submitted (200)', r.status === 200 && r.body.counts.submitted === 1, r.body.counts);
+    r = await admin.patch('/api/people/user:' + empDocId + '/documents/' + dtEmp, { status: 'rejected' });
+    H.check('a rejection without a reason is refused (400)', r.status === 400, r);
+    r = await admin.patch('/api/people/user:' + empDocId + '/documents/' + dtEmp, { status: 'rejected', note: 'ناقصة توقيع' });
+    H.check('a rejection with a reason is accepted (200)', r.status === 200 &&
+      r.body.docs.find((d) => d.typeId === dtEmp).note === 'ناقصة توقيع', r);
+    r = await admin.put('/api/people/user:' + empDocId + '/documents/' + dtEmp + '/file', { dataUrl: pdfUrl, filename: 'cv.pdf' });
+    H.check('the employee file is attached (200)', r.status === 200 && r.body.docs.find((d) => d.typeId === dtEmp).file, r);
+    const empFile = r.body.docs.find((d) => d.typeId === dtEmp).file.url;
+    const empFileRes = await fetch(base + empFile, { headers: { cookie: admin.cookie } });
+    H.check('and opens again later (200)', empFileRes.status === 200, empFileRes.status);
+
+    r = await admin.get('/api/people');
+    const empRow = r.body.people.find((p) => p.id === empDocId);
+    H.check('the employee card carries how many papers are missing', empRow && empRow.docs &&
+      empRow.docs.total >= 2 && empRow.docs.rejected === 1 && empRow.docs.missing === empRow.docs.total, empRow && empRow.docs);
+    r = await emp.get('/api/people/user:' + empDocId + '/documents');
+    H.check('an employee without المستخدمين cannot read the paperwork (403)', r.status === 403, r);
+    r = await admin.get('/api/people/user:nobody/documents');
+    H.check('an unknown person is refused (404)', r.status === 404, r);
+    r = await admin.get('/api/people/courier:c1/documents');
+    H.check('the same route serves a courier (200, scope courier)', r.status === 200 && r.body.scope === 'courier', r.body && r.body.scope);
+    r = await admin.get('/api/people/company:co1/documents');
+    H.check('and a company (200, scope company)', r.status === 200 && r.body.scope === 'company', r.body && r.body.scope);
+    const auditEmp = (await admin.get('/api/audit?limit=80')).body.entries;
+    H.check('an employee paperwork change is audited with its owner', auditEmp.some((e) =>
+      e.action === 'courier_doc_status' && e.detail && String(e.detail.subject || '').indexOf('user:') === 0), null);
+
+    console.log('\n[shipping calculator]');
+    const CAIRO = encodeURIComponent('القاهرة');
+    r = await anon.get('/api/calc/options');
+    H.check('calculator options need a login (401)', r.status === 401, r);
+    r = await m1.get('/api/calc/options');
+    H.check('a merchant cannot open the calculator (403)', r.status === 403, r);
+    r = await c1.get('/api/calc/quote?governorate=' + CAIRO + '&cod=500');
+    H.check('a courier cannot price (403)', r.status === 403, r);
+    r = await emp.get('/api/calc/options');
+    H.check('an employee with no pricing switch is refused (403)', r.status === 403, r);
+    r = await admin.get('/api/calc/options');
+    H.check('the calculator reads the governorate list (200)', r.status === 200 &&
+      r.body.governorates.some((g) => g.name === 'القاهرة') && r.body.merchants.length > 0, r.status);
+
+    r = await admin.get('/api/calc/quote?governorate=' + CAIRO + '&cod=500');
+    H.check('the fee comes from the rate list, not from the client',
+      r.status === 200 && r.body.quote.fee === 47 && r.body.quote.rate.source === 'governorate', r.body && r.body.quote);
+    H.check('the total is the fee plus what the courier collects',
+      r.body.quote.cod === 500 && r.body.quote.total === 547, r.body.quote);
+
+    r = await admin.get('/api/calc/quote?governorate=' + CAIRO + '&party=merchant:m1&cod=500');
+    H.check("a merchant's agreed rate replaces the governorate rate",
+      r.body.quote.fee === 35 && r.body.quote.rate.source === 'merchant' && r.body.quote.rate.agreed === true, r.body.quote);
+    H.check('and the calculation says which rate it used',
+      r.body.quote.rate.listFee === 47 && r.body.quote.rate.label.indexOf('التاجر') >= 0, r.body.quote.rate);
+
+    r = await admin.get('/api/calc/quote?governorate=' + CAIRO + '&party=company:' + coId + '&cod=0');
+    H.check("a contracted company's agreed rate replaces it too",
+      r.body.quote.fee === 42 && r.body.quote.rate.source === 'company', r.body.quote);
+
+    r = await admin.get('/api/calc/quote?governorate=' + CAIRO + '&cod=500&prepaid=1');
+    H.check('prepaid: nothing to collect, only the fee shows',
+      r.body.quote.prepaid === true && r.body.quote.cod === 0 && r.body.quote.total === 47, r.body.quote);
+
+    r = await admin.get('/api/calc/quote?governorate=' + CAIRO + '&cod=500&fee=80');
+    H.check('a one-off price changes this calculation only',
+      r.body.quote.fee === 80 && r.body.quote.override === 80 && r.body.quote.total === 580, r.body.quote);
+    r = await admin.get('/api/calc/quote?governorate=' + CAIRO + '&cod=500');
+    H.check('...and the next calculation is back on the real rate',
+      r.body.quote.fee === 47 && r.body.quote.override === null, r.body.quote);
+    const rateAfter = (await admin.get('/api/bootstrap')).body.governorates.find((g) => g.name === 'القاهرة').fee;
+    H.check('the one-off price never touched the stored rate', rateAfter === 47, rateAfter);
+
+    r = await admin.get('/api/calc/quote?governorate=' + CAIRO + '&weight=8');
+    H.check('a weight above the 5 kg band is flagged', r.body.quote.overWeight === true && r.body.quote.freeWeight === 5, r.body.quote);
+    r = await admin.get('/api/calc/quote?governorate=' + CAIRO + '&weight=2');
+    H.check('a weight inside the band is not flagged', r.body.quote.overWeight === false, r.body.quote);
+
+    r = await admin.get('/api/calc/quote?governorate=' + encodeURIComponent('محلة مش موجودة'));
+    H.check('an unknown governorate is refused (400)', r.status === 400, r);
+    r = await admin.get('/api/calc/quote?governorate=' + CAIRO + '&fee=-5');
+    H.check('a negative one-off price is refused (400)', r.status === 400, r);
+    r = await admin.get('/api/calc/quote?governorate=' + CAIRO + '&party=merchant:nobody');
+    H.check('an unknown party is refused (400)', r.status === 400, r);
+
     console.log('\n[transport guards]');
     r = await admin.post('/api/shipments/bulk-status', JSON.stringify({ ids: [], status: 'ready' }), { 'content-type': 'text/plain' });
     H.check('non-JSON content type is refused (415)', r.status === 415, r);

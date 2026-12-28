@@ -113,6 +113,7 @@
     { group: 'العمليات' },
     { id: 'shipments', label: 'الشحنات', icon: 'box', href: '#/shipments', count: true, perm: 'shipments.view' },
     { id: 'new', label: 'شحنة جديدة', icon: 'plus', href: '#/new', perm: 'shipments.create' },
+    { id: 'calc', label: 'حاسبة الشحن', icon: 'scale', href: '#/calc', perms: ['shipments.create', 'rates.manage', 'money.view'] },
     { id: 'labels', label: 'البوليصات والباركود', icon: 'barcode', href: '#/labels', perm: 'shipments.view' },
     { group: 'الإدارة' },
     { id: 'couriers', label: 'المناديب', icon: 'users', href: '#/couriers', perm: 'couriers.view' },
@@ -130,6 +131,7 @@
     shipments: 'shipments.view', new: 'shipments.create', labels: 'shipments.view',
     couriers: 'couriers.view', merchants: 'merchants.view', users: 'users.manage',
     rates: 'rates.manage', money: 'money.view', pickups: 'pickups.manage', audit: 'audit.view',
+    calc: ['shipments.create', 'rates.manage', 'money.view'],
     ceo: 'ceo.only'
   };
 
@@ -150,6 +152,7 @@
       if (n.group) { pendingGroup = n; return; }
       if (n.ceo) return;
       if (n.perm && !canDo(n.perm)) return;
+      if (n.perms && !n.perms.some(canDo)) return;
       if (pendingGroup) { items.push(pendingGroup); pendingGroup = null; }
       items.push(n);
     });
@@ -408,7 +411,8 @@
     /* الموظف: الشاشات اللي صلاحيات وظيفته بتفتحها بس */
     if (role === 'employee') {
       const need = ROUTE_PERM[route];
-      if (need && !canDo(need)) { location.hash = '#/dashboard'; return; }
+      const okNeed = Array.isArray(need) ? need.some(canDo) : (!need || canDo(need));
+      if (!okNeed) { location.hash = '#/dashboard'; return; }
       if (route === 'courier' || route === 'statement' || route === 'merchant' || route === 'ceo') { location.hash = '#/dashboard'; return; }
       let v;
       if (route === 'shipments' && id) v = window.MS_ADMIN.shipmentDetail(id);
@@ -418,7 +422,8 @@
       else if (route === 'couriers') v = window.MS_ADMIN.couriers();
       else if (route === 'merchants') v = window.MS_ADMIN.merchants();
       else if (route === 'users') v = window.MS_USERS.page({ ceo: false });
-      else if (route === 'rates') v = window.MS_ADMIN.rates();
+      else if (route === 'calc') v = window.MS_CALC.page();
+      else if (route === 'rates') v = window.MS_ADMIN.rates(id);
       else if (route === 'audit') v = window.MS_ADMIN.audit();
       else if (route === 'money') v = window.MS_MONEY.moneyScreen();
       else if (route === 'pickups') v = window.MS_MONEY.pickupsAdmin();
@@ -441,7 +446,8 @@
     else if (route === 'labels') view = window.MS_ADMIN.labels();
     else if (route === 'couriers') view = window.MS_ADMIN.couriers();
     else if (route === 'merchants') view = window.MS_ADMIN.merchants();
-    else if (route === 'rates') view = window.MS_ADMIN.rates();
+    else if (route === 'calc') view = window.MS_CALC.page();
+    else if (route === 'rates') view = window.MS_ADMIN.rates(id);
     else if (route === 'audit') view = window.MS_ADMIN.audit();
     else if (route === 'users') view = window.MS_USERS.page({ ceo: false });
     else if (route === 'ceo') view = window.MS_USERS.page({ ceo: true });
@@ -476,7 +482,7 @@
       if (document.querySelector('.scrim')) return;
       const ae = document.activeElement;
       if (ae && /^(INPUT|SELECT|TEXTAREA)$/.test(ae.tagName)) return;
-      if (parse().route === 'new') return;
+      if (parse().route === 'new' || parse().route === 'calc') return;
       try {
         const changed = await S.pollChanges();
         if (changed) render();

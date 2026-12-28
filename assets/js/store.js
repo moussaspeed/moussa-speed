@@ -360,6 +360,20 @@
     return r.shipment;
   }
 
+  /* ---------- حاسبة الشحن: حساب بس، مفيش أي تسجيل ---------- */
+  async function calcOptions() {
+    return api('/api/calc/options');
+  }
+  async function calcQuote(params) {
+    const qs = new URLSearchParams();
+    Object.keys(params || {}).forEach((k) => {
+      const v = params[k];
+      if (v !== null && v !== undefined && v !== '') qs.set(k, String(v));
+    });
+    const r = await api('/api/calc/quote?' + qs.toString());
+    return r.quote;
+  }
+
   window.MS_STORE = {
     STATUS, STATUS_ORDER,
     boot, login, logout, pollChanges,
@@ -372,6 +386,7 @@
     payouts, createPayout, reversePayout,
     setPhoto, removePhoto, people, docTypes, createDocType, updateDocType, deleteDocType,
     documents, setDocStatus, attachDocFile, removeDocFile,
-    companies, companyDetail, createCompany, updateCompany, setCompanyRate, companyShipment
+    companies, companyDetail, createCompany, updateCompany, setCompanyRate, companyShipment,
+    calcOptions, calcQuote
   };
 })();
