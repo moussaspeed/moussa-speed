@@ -1434,10 +1434,17 @@ async function assertPersonOwner(repo, owner) {
 }
 
 /* ---------- الصور ---------- */
+/* صورته هو: مسموح لكل واحد يغيّر صورته من غير ما يحتاج صلاحية المستخدمين */
+function requirePhotoOwner(user, owner) {
+  if (!user) throw new HttpError(401, 'UNAUTHENTICATED', 'لازم تسجّل الدخول الأول.');
+  if (personOwner(user) === owner) return;
+  requirePerm(user, 'users.manage');
+}
+
 async function setPhoto(ctx) {
   const { repo, user, params, body, ip } = ctx;
-  requirePerm(user, 'users.manage');
   const owner = await assertPersonOwner(repo, params.owner);
+  requirePhotoOwner(user, owner);
   const { mime, bytes } = parseDataUrl((body || {}).dataUrl, PHOTO_MIMES);
   if (bytes.length > MAX_PHOTO_BYTES) throw new HttpError(413, 'TOO_BIG', 'الصورة كبيرة — جرّب صورة أصغر.');
   if (!sniffOk(mime, bytes)) throw bad('الملف مش صورة صالحة.');
@@ -1458,8 +1465,8 @@ async function setPhoto(ctx) {
 
 async function removePhoto(ctx) {
   const { repo, user, params, ip } = ctx;
-  requirePerm(user, 'users.manage');
   const owner = await assertPersonOwner(repo, params.owner);
+  requirePhotoOwner(user, owner);
   const id = 'photo:' + owner;
   const row = await repo.get('SELECT id FROM blobs WHERE id = ?', [id]);
   if (!row) return { status: 200, body: { owner, photo: null } };

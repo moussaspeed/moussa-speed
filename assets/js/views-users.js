@@ -107,6 +107,7 @@
       '<button class="btn" id="newCompanyBtn">' + U.icon('briefcase') + 'شركة متعاقدة</button>' +
       '<button class="btn btn-primary" id="newUser">' + U.icon('plus') + 'شخص جديد</button>' +
       '</div></div>' +
+      (CEO ? myPhotoCard() : '') +
       '<div id="peopleHead"></div>' +
       '<div class="people" id="peopleBody"><div class="empty">بنحمّل…</div></div>' +
       '<div class="card" style="margin-top:14px"><div class="card-body" style="font-size:12px;color:var(--muted);line-height:1.9">' +
@@ -119,6 +120,7 @@
     return {
       nav: CEO ? 'ceo' : 'users', crumb: title, html,
       bind(root) {
+        bindMyPhoto(root);
         load(root);
         root.querySelector('#newUser').addEventListener('click', () => createModal());
         root.querySelector('#titlesBtn').addEventListener('click', titlesModal);
@@ -126,6 +128,33 @@
         root.querySelector('#newCompanyBtn').addEventListener('click', () => companyModal(null, () => load(root)));
       }
     };
+  }
+
+  /* صورته هو: بتظهر في الهيدر والشريط الجانبي وكل مكان اسمه فيه */
+  function myPhotoCard() {
+    const me = S.me() || {};
+    if (!me.photoOwner) return '';
+    return '<div class="card mecard">' +
+      '<div class="mecard-main">' + U.av(me.name, me.photo, 64, me.photoOwner) +
+      '<div class="mecard-txt"><div class="mecard-name">' + U.esc(me.name) + '</div>' +
+      '<div class="mecard-sub">صورتك دي هي اللي بتظهر في كل مكان في النظام — ' +
+      (me.photo ? 'اضغط تغيير لو عايز صورة تانية.' : 'لسه مفيش صورة، ابدأ بصورة.') + '</div></div></div>' +
+      '<div class="acts">' +
+      '<button class="btn btn-sm" id="mePhotoBtnCard">' + U.icon('camera') + (me.photo ? 'تغيير صورتي' : 'إضافة صورتي') + '</button>' +
+      (me.photo ? '<button class="btn btn-sm btn-danger" id="mePhotoDel">حذف الصورة</button>' : '') +
+      '</div></div>';
+  }
+
+  function bindMyPhoto(root) {
+    const me = S.me() || {};
+    const btn = root.querySelector('#mePhotoBtnCard');
+    if (btn) btn.addEventListener('click', () => photoModal(me.photoOwner, me.name, me.photo, () => { U.render(); }));
+    const del = root.querySelector('#mePhotoDel');
+    if (del) del.addEventListener('click', async () => {
+      del.disabled = true;
+      try { await S.removePhoto(me.photoOwner); U.toast('اتشالت صورتك'); U.render(); }
+      catch (e) { del.disabled = false; U.toast(e.message || 'مش قادرين نشيل الصورة', 'warn'); }
+    });
   }
 
   async function load(root) {
@@ -1022,5 +1051,5 @@
       });
   }
 
-  window.MS_USERS = { page, users: () => page({ ceo: false }) };
+  window.MS_USERS = { page, users: () => page({ ceo: false }), photoModal };
 })();

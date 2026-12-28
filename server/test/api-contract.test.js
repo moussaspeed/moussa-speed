@@ -502,6 +502,24 @@ const H = require('./helpers');
     r = await admin.put('/api/photos/merchant:m1', { dataUrl: jpegUrl });
     H.check('and a merchant gets one (200)', r.status === 200, r);
 
+    console.log('\n[my own photo]');
+    r = await c1.put('/api/photos/courier:c1', { dataUrl: jpegUrl });
+    H.check('a courier can set his own photo (200)', r.status === 200 && !!r.body.photo, r);
+    r = await c1.put('/api/photos/courier:c2', { dataUrl: jpegUrl });
+    H.check("but not another courier's (403)", r.status === 403, r);
+    r = await m1.put('/api/photos/merchant:m1', { dataUrl: jpegUrl });
+    H.check('a merchant can set his own (200)', r.status === 200, r);
+    r = await emp.put('/api/photos/user:' + empId, { dataUrl: jpegUrl });
+    H.check('an employee can set his own (200)', r.status === 200, r);
+    r = await emp.put('/api/photos/user:u-admin', { dataUrl: jpegUrl });
+    H.check("and cannot touch the owner's photo (403)", r.status === 403, r);
+    r = await anon.put('/api/photos/user:u-admin', { dataUrl: jpegUrl });
+    H.check('an anonymous visitor cannot set a photo (401)', r.status === 401, r);
+    r = await c1.del('/api/photos/courier:c1');
+    H.check('a courier can remove his own photo (200)', r.status === 200 && r.body.photo === null, r);
+    r = await admin.put('/api/photos/courier:c1', { dataUrl: jpegUrl });
+    H.check('the office can put it back (200)', r.status === 200, r);
+
     console.log('\n[documents: the list he defines]');
     r = await admin.post('/api/doc-types', { name: 'شهادة ميلاد' });
     H.check('a required document is added (201)', r.status === 201 && r.body.type.name === 'شهادة ميلاد', r);

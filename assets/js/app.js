@@ -269,10 +269,23 @@
       (isAdmin ? '<div class="portal-card"><div class="pc-title">' + icon('truck') + ' بوابة المندوب</div>' +
       '<div class="pc-sub">شاشة الموبايل اللي المندوب بيشوف منها شحناته ويغيّر حالتها.</div>' +
       '<a class="btn btn-primary" href="#/courier">فتح بوابة المندوب</a></div>' : '') +
-      '<div class="side-user">' + av(me.name, me.photo, 34, me.photoOwner) +
+      '<div class="side-user">' + myPhotoBtn('mePhotoBtn2', 34) +
       '<div class="su-txt"><div class="user-name">' + esc(me.name) + '</div>' +
       '<div class="user-role">' + roleLabel(me.role) + '</div></div>' +
       '<button class="icon-btn" id="logoutBtn" title="تسجيل الخروج">' + icon('logout') + '</button></div></aside>';
+  }
+
+  /* صورتي: الضغط على صورتك في الهيدر بيفتح نفس نافذة الصورة */
+  function myPhotoBtn(id, size) {
+    const me = S.me() || {};
+    return '<button class="me-av" id="' + id + '" type="button" title="صورتي — اضغط للتغيير" ' +
+      'aria-label="صورتي — اضغط للتغيير">' + av(me.name, me.photo, size, me.photoOwner) + '</button>';
+  }
+
+  function openMyPhoto() {
+    const me = S.me() || {};
+    if (!me.photoOwner || !window.MS_USERS || !window.MS_USERS.photoModal) return;
+    window.MS_USERS.photoModal(me.photoOwner, me.name, me.photo, () => render());
   }
 
   function topbar(crumb) {
@@ -282,7 +295,7 @@
       '<div class="top-search">' + icon('search') +
       '<input id="topSearch" placeholder="ابحث برقم البوليصة أو اسم العميل" autocomplete="off"></div>' +
       '<button class="icon-btn" id="bellBtn" title="التنبيهات">' + icon('bell') + '<span class="dot"></span></button>' +
-      '<div class="user">' + av(S.me().name, S.me().photo, 34, S.me().photoOwner) + '<div>' +
+      '<div class="user">' + myPhotoBtn('mePhotoBtn', 34) + '<div>' +
       '<div class="user-name">' + esc(S.me().name) + '</div>' +
       '<div class="user-role">' + esc(roleLabel(S.me().role)) + '</div></div></div></header>';
   }
@@ -304,6 +317,10 @@
     }
     const bell = document.getElementById('bellBtn');
     if (bell) bell.addEventListener('click', notifications);
+    ['mePhotoBtn', 'mePhotoBtn2'].forEach((id) => {
+      const b = document.getElementById(id);
+      if (b) b.addEventListener('click', openMyPhoto);
+    });
     const out = document.getElementById('logoutBtn');
     if (out) out.addEventListener('click', doLogout);
     if (view.bind) view.bind(document.getElementById('page'));
