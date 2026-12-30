@@ -190,11 +190,14 @@ function serveStatic(req, res, pathname) {
     if (err || !st.isFile()) return sendJson(res, 404, { error: 'NOT_FOUND', message: 'الصفحة غير موجودة' });
     const ext = path.extname(full).toLowerCase();
     const type = MIME[ext] || 'application/octet-stream';
-    const longCache = /\/assets\/fonts\//.test(rel) || /\/assets\/css\//.test(rel);
+    const longCache = /\/assets\/(fonts|css|js)\//.test(rel);
     res.writeHead(200, Object.assign({
       'Content-Type': type,
       'Content-Length': st.size,
-      'Cache-Control': ext === '.html' ? 'no-store' : (longCache ? 'public, max-age=86400' : 'no-cache')
+      /* القشرة: تتخزّن وتتستخدم وهي بتتحدّث في الخلفية، عشان لو السيرفر نايم تبان الصفحة فورًا
+         والشاشة تقول «السيرفر بيصحى» بدل ما تفضل بيضا. الأصول كلها متعدّلة بـ ?v= في index.html. */
+      'Cache-Control': ext === '.html' ? 'public, max-age=0, stale-while-revalidate=1200'
+        : (longCache ? 'public, max-age=86400' : 'no-cache')
     }, SEC_HEADERS));
     if (req.method === 'HEAD') return res.end();
     fs.createReadStream(full).pipe(res);

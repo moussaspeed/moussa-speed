@@ -30,39 +30,61 @@
     bannerEl.classList.toggle('on', !!show);
   }
 
+  /* السيرفر المجاني بينام، وأول طلب بعد النوم بياخد لحد ٥٠ ثانية.
+     فبنجرّب كتير وبنتحلّى: الرسالة بتقول إنه بيصحى، مش إنه باظ. */
+  const WAKE_MSG = 'السيرفر بيصحى… استنى ثانية';
+  const TRY_TIMEOUT_MS = 25000;      // لو الطلب اتعلّق أكتر من كده، نعيده
+  const sleepPlan = (i) => Math.min(5000, 900 + i * 900);
+
+  async function fetchOnce(path, o, timeoutMs) {
+    const ctl = (timeoutMs && typeof AbortController !== 'undefined') ? new AbortController() : null;
+    let timer = null;
+    const opts = Object.assign({}, o);
+    if (ctl) {
+      opts.signal = ctl.signal;
+      timer = setTimeout(() => { try { ctl.abort(); } catch (e) {} }, timeoutMs);
+    }
+    try { return await fetch(path, opts); }
+    finally { if (timer) clearTimeout(timer); }
+  }
+
   async function api(path, opts) {
     const o = Object.assign({ credentials: 'same-origin', headers: {} }, opts || {});
+    const quiet = !!o.quiet;
+    const maxTries = o.tries || (o.method && o.method !== 'GET' ? 1 : 14);
+    if (o.quiet) delete o.quiet;
+    if (o.tries) delete o.tries;
     if (o.body !== undefined) {
       o.headers['Content-Type'] = 'application/json';
       o.body = JSON.stringify(o.body);
     }
     const isGet = !o.method || o.method === 'GET';
-    const tries = isGet ? 5 : 1;
     let lastErr = null;
 
-    for (let i = 0; i < tries; i++) {
+    for (let i = 0; i < maxTries; i++) {
       let res = null;
       try {
-        res = await fetch(path, o);
+        res = await fetchOnce(path, o, isGet ? TRY_TIMEOUT_MS : 0);
       } catch (e) {
-        lastErr = new Error('مفيش اتصال بالسيرفر');
+        lastErr = new Error(WAKE_MSG);
         lastErr.code = 'OFFLINE';
-        if (isGet && i < tries - 1) {
-          banner(true, i < 2 ? 'بنتصل بالسيرفر…' : 'السيرفر بيفوق، استنى لحظة…');
-          await sleep(1200 + i * 1200);
+        lastErr.waking = true;
+        if (isGet && i < maxTries - 1) {
+          if (!quiet) banner(true, WAKE_MSG);
+          await sleep(sleepPlan(i));
           continue;
         }
-        banner(false);
+        if (!quiet) banner(false);
         throw lastErr;
       }
 
-      /* 502/503/504 = السيرفر لسه صاحي أو بيرستر */
-      if ((res.status === 502 || res.status === 503 || res.status === 504) && isGet && i < tries - 1) {
-        banner(true, 'السيرفر بيفوق، استنى لحظة…');
-        await sleep(1200 + i * 1200);
+      /* 502/503/504 = السيرفر لسه بيصحى أو بيرستر */
+      if ((res.status === 502 || res.status === 503 || res.status === 504) && isGet && i < maxTries - 1) {
+        if (!quiet) banner(true, WAKE_MSG);
+        await sleep(sleepPlan(i));
         continue;
       }
-      banner(false);
+      if (!quiet) banner(false);
 
       let data = null;
       try { data = await res.json(); } catch (e) { data = null; }
@@ -74,8 +96,8 @@
       }
       return data;
     }
-    banner(false);
-    throw lastErr || new Error('تعذّر الاتصال بالسيرفر');
+    if (!quiet) banner(false);
+    throw lastErr || new Error(WAKE_MSG);
   }
 
   function applyShipment(s) {
@@ -111,7 +133,7 @@
   /* سحب التغييرات اللي حصلت من أجهزة تانية */
   async function pollChanges() {
     if (!db || !lastSync) return false;
-    const r = await api('/api/changes?since=' + encodeURIComponent(lastSync));
+    const r = await api('/api/changes?since=' + encodeURIComponent(lastSync), { quiet: true, tries: 3 });
     lastSync = r.serverTime;
     let changed = false;
     /* لو صلاحياتي اتغيّرت، نعيد تحميل الجلسة عشان القوايم والشاشات تتظبط فورًا */

@@ -519,8 +519,8 @@
       '<div class="auth-wrap"><div class="auth-card"><div class="auth-top">' +
       '<div class="auth-mark">' + icon('speed') + '</div>' +
       '<div class="auth-brand"><div class="bn">موسى سبيد</div><div class="bl">MOUSSA SPEED</div></div></div>' +
-      '<div class="auth-title">السيرفر مش بيرد</div>' +
-      '<div class="auth-note">' + esc(msg || 'جرّب تحديث الصفحة بعد شوية.') + '</div>' +
+      '<div class="auth-title">السيرفر لسه بيصحى</div>' +
+      '<div class="auth-note">' + esc(msg || 'النظام بيصحى دلوقتي — جرّب تاني بعد لحظة.') + '</div>' +
       '<button class="btn btn-primary auth-btn" id="retryBoot">جرّب تاني</button></div></div>';
     document.getElementById('retryBoot').addEventListener('click', () => boot());
   }
